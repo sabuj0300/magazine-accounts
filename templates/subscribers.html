@@ -25,7 +25,7 @@
 <th><a href="{{ sort_url('expiry') }}">Expiry{{ sort_mark('expiry') }}</a></th><th>Status</th><th></th></tr>
 {% for r in rows %}
 <tr><td class="s">{{ r.id }}</td><td class="s">{{ r.local_id or '' }}</td><td><a href="{{ url_for('subscriber_view', sid=r.id) }}">{{ r.name }}</a></td>
-<td>{{ r.father_name or '' }}</td><td>{{ r.jamaat or '' }}</td><td class="s">{{ r.mobile or '' }}</td>
+<td>{{ r.father_name or '' }}</td><td>{{ r.jamaat or '' }}</td><td class="s">{{ r.mobile or '' }}{% if r.mobile2 %}<br>{{ r.mobile2 }}{% endif %}{% if r.mobile3 %}<br>{{ r.mobile3 }}{% endif %}</td>
 <td class="s">{{ 'By hand' if r.by_hand else 'Post' }}</td><td class="s">{{ r.expiry|dmy }}</td>
 <td><span class="tag {{ r.status }}">{{ r.status }}</span></td>
 <td>{% if can_pay %}<a class="btn sm" href="{{ url_for('payment_new', sid=r.id) }}">+ Payment</a>{% elif can_edit %}<a class="btn sm sec" href="{{ url_for('subscriber_edit', sid=r.id) }}">Edit</a>{% endif %}</td></tr>

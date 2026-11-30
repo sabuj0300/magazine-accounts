@@ -27,7 +27,8 @@
     <div class="mut" style="font-size:12px" id="hint">Filled automatically with the last date of the running financial year (30 June); changing the amount re-calculates it. You can change it.</div></div>
 </div>
 <p><label>Note</label><input name="note" value="{{ p.note or '' }}" style="width:100%"></p>
-<button class="btn">Save payment</button>
+{% if request_mode %}<p class="flash warning">You are a Manager: saving sends a <b>request</b>. The payment changes only after the Admin or the Author approves it.</p>{% endif %}
+<button class="btn">{{ 'Send request for approval' if request_mode else 'Save payment' }}</button>
 <a class="btn sec" href="{{ url_for('subscriber_view', sid=s.id) }}">Cancel</a>
 </form>
 <script>

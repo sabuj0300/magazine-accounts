@@ -1,12 +1,15 @@
 {% extends "base.html" %}
 {% block title %}{{ s.name }}{% endblock %}
 {% block body %}
+<style>@media print{.dueblock{display:none}.dueblock.shown{display:block!important}}</style>
 <div class="bar noprint">
   <h1 style="margin:0">#{{ s.id }} {{ s.name }} <span class="tag {{ s.status }}">{{ s.status }}</span></h1>
   <span style="flex:1"></span>
   {% if can_pay %}<a class="btn" href="{{ url_for('payment_new', sid=s.id) }}">+ New payment</a>{% endif %}
   {% if can_edit %}<a class="btn sec" href="{{ url_for('subscriber_edit', sid=s.id) }}">Edit</a>{% endif %}
-  {% if can_edit and s.email %}<form method="post" action="{{ url_for('subscriber_email', sid=s.id) }}" style="display:inline" onsubmit="return confirm('E-mail the validity and payment status to {{ s.email }}?')"><button class="btn sec">E-mail status</button></form>{% endif %}
+  {% if can_edit %}<div style="text-align:center">{% if s.email %}<form method="post" action="{{ url_for('subscriber_email', sid=s.id) }}" style="display:inline" onsubmit="return confirm('E-mail the validity and payment status to {{ s.email }}?')"><button class="btn sec">E-mail status</button></form>
+    <div class="mut" style="font-size:12px;margin-top:2px">{% if last_mail %}Last sent: {{ last_mail[:10]|dmy }} {{ last_mail[11:16] }}{% else %}Never sent{% endif %}</div>
+    {% else %}<span class="mut" style="font-size:13px">No e-mail address</span>{% endif %}</div>{% endif %}
   <a class="btn sec" href="#" onclick="window.print();return false">Print</a>
 </div>
 <div class="card row">
@@ -14,16 +17,17 @@
   <div><span class="mut">Local ID</span><br>{{ s.local_id or '—' }}</div>
   <div><span class="mut">Father's name</span><br>{{ s.father_name or '—' }}</div>
   <div><span class="mut">Jama'at</span><br>{{ s.jamaat or '—' }}</div>
-  <div><span class="mut">Mobile</span><br>{{ s.mobile or '—' }}</div>
+  <div><span class="mut">Mobile</span><br>{{ s.mobile or '—' }}{% if s.mobile2 %}<br>{{ s.mobile2 }}{% endif %}{% if s.mobile3 %}<br>{{ s.mobile3 }}{% endif %}</div>
   <div><span class="mut">E-mail</span><br>{{ s.email or '—' }}</div>
   <div><span class="mut">Delivery</span><br>{{ 'By hand' if s.by_hand else 'Post' }}</div>
   <div><span class="mut">Subscription valid until</span><br><b>{{ s.expiry|dmy or '—' }}</b></div>
-  <div><span class="mut">Total paid</span><br><b>৳ {{ s.total_paid|money }}</b> ({{ s.payment_count }} payments)</div>
+  <div class="noprint"><span class="mut">Total paid</span><br><b>৳ {{ s.total_paid|money }}</b> ({{ s.payment_count }} payments)</div>
   <div style="grid-column:1/-1"><span class="mut">Address</span><br>{{ s.address or '—' }}</div>
   {% if s.notes %}<div style="grid-column:1/-1"><span class="mut">Notes</span><br>{{ s.notes }}</div>{% endif %}
 </div>
 
-<div class="card">
+<p class="noprint"><button type="button" class="btn sec" id="dueBtn" onclick="var b=document.getElementById('dueBox');var on=b.style.display==='none';b.style.display=on?'block':'none';b.classList.toggle('shown',on);this.textContent=on?'Hide payment due after the valid date':'Show payment due after the valid date'">Show payment due after the valid date</button></p>
+<div class="card dueblock" id="dueBox" style="display:none">
   <h2 style="margin-top:0">Payment due after the valid date</h2>
   <p>Subscription valid until <b>{{ s.expiry|dmy or '—' }}</b>
   {% if s.status=='Expired' %}— <span style="color:#b42318"><b>expired {{ overdue }} day{{ '' if overdue==1 else 's' }} ago</b></span>
@@ -39,16 +43,19 @@
   {% endfor %}</table></div>
 </div>
 
-<h2>Payment history (by financial year, July–June)</h2>
-{% for y, pays in by_fy.items() %}
-<div class="wrap" style="margin-bottom:12px"><table>
-<tr><th colspan="6">FY {{ fy_label(y) }} — ৳ {{ pays|sum(attribute='amount')|money }}</th></tr>
-<tr><th>Date</th><th>Receipt no</th><th>Book no</th><th class="n">Amount</th><th>Valid until</th><th class="noprint"></th></tr>
+<h2>Payments {% if not show_all and n_pays>5 %}<span class="mut" style="font-size:14px;font-weight:400">(last 5 of {{ n_pays }})</span>{% endif %}</h2>
+{% if pays %}
+<div class="wrap"><table>
+<tr><th>FY</th><th>Date</th><th>Receipt no</th><th>Book no</th><th class="n">Amount</th><th>Valid until</th><th class="noprint"></th></tr>
 {% for p in pays %}
-<tr><td>{{ p.paid_date|dmy }}</td><td>{{ p.receipt_no or '' }}</td><td>{{ p.book_no or '' }}</td>
+<tr><td>{{ fy_label(p.fy) }}</td><td>{{ p.paid_date|dmy }}</td><td>{{ p.receipt_no or '' }}</td><td>{{ p.book_no or '' }}</td>
 <td class="n">{{ p.amount|money }}</td><td>{{ p.expiry_date|dmy }}</td>
-<td class="noprint">{% if is_admin and can_edit %}<a class="btn sm sec" href="{{ url_for('payment_edit', pid=p.id) }}">Edit</a>
-<form method="post" action="{{ url_for('payment_delete', pid=p.id) }}" style="display:inline" onsubmit="return confirm('Delete this payment?')"><button class="btn sm red">Delete</button></form>{% endif %}</td></tr>
+<td class="noprint">{% if p.id in pending_ids %}<span class="tag No\ payment">Waiting for approval</span>
+{% elif user.role=='admin' %}<a class="btn sm sec" href="{{ url_for('payment_edit', pid=p.id) }}">Edit</a>
+<form method="post" action="{{ url_for('payment_delete', pid=p.id) }}" style="display:inline" onsubmit="return confirm('Delete this payment?')"><button class="btn sm red">Delete</button></form>
+{% elif user.role=='manager' %}<a class="btn sm sec" href="{{ url_for('payment_edit', pid=p.id) }}">Request edit</a>
+<form method="post" action="{{ url_for('payment_delete', pid=p.id) }}" style="display:inline" onsubmit="return confirm('Send a request to delete this payment?')"><button class="btn sm red">Request delete</button></form>{% endif %}</td></tr>
 {% endfor %}</table></div>
-{% else %}<p class="mut">No payments recorded yet.</p>{% endfor %}
+{% if n_pays>5 %}<p class="noprint">{% if show_all %}<a href="{{ url_for('subscriber_view', sid=s.id) }}">Show only the last 5</a>{% else %}<a class="btn sm sec" href="{{ url_for('subscriber_view', sid=s.id, all=1) }}">Show all {{ n_pays }} payments</a>{% endif %}</p>{% endif %}
+{% else %}<p class="mut">No payments recorded yet.</p>{% endif %}
 {% endblock %}

@@ -6,11 +6,13 @@
 <p class="mut">One click sends each Jama'at its subscriber list (to the Jama'at's e-mail address) and each subscriber his own validity and payment status (to his own e-mail). Gmail allows about 500 messages a day.</p>
 
 <div class="card">
-<form method="post" action="{{ url_for('emails_send') }}" onsubmit="return confirm(this.test.checked ? 'Send TEST messages to {{ admin_mail }} ?' : 'Send the e-mails now to {{ n_j }} Jama\'ats and the subscribers selected?')">
-  <p><label><input type="checkbox" name="send_jamaat" value="1" checked style="width:auto"> <b>Jama'at lists</b> — to {{ n_j }} Jama'at(s) that have an e-mail address</label><br>
+<form method="post" id="sendform" action="{{ url_for('emails_send') }}" onsubmit="return confirm(this.test.checked ? 'Send TEST messages to {{ admin_mail }} ?' : 'Send the e-mails now to {{ n_j }} Jama\'ats and the subscribers selected?')">
+  <p><label><input type="checkbox" name="send_jamaat" value="1" checked style="width:auto"> <b>Jama'at lists</b> — to the Jama'ats ticked in the table below (<span id="jcount">{{ n_j }}</span> ticked)</label><br>
   <span style="margin-left:24px">List: <select name="jamaat_filter"><option value="all">All subscribers</option><option value="expired">Only expired / no payment</option></select></span></p>
   <p><label><input type="checkbox" name="send_subs" value="1" checked style="width:auto"> <b>Each subscriber's own status</b> — up to {{ n_s }} subscriber(s) with an e-mail address</label><br>
-  <span style="margin-left:24px">Send to: <select name="subs_filter"><option value="all">All active subscribers with e-mail</option><option value="expired">Only expired / no payment</option><option value="due">Expired + expiring in 60 days</option></select></span></p>
+  <span style="margin-left:24px"><label><input type="radio" name="subs_mode" value="filter" checked style="width:auto"> By group:</label>
+  <select name="subs_filter"><option value="all">All active subscribers with e-mail</option><option value="expired">Only expired / no payment</option><option value="due">Expired + expiring in 60 days</option></select></span><br>
+  <span style="margin-left:24px"><label><input type="radio" name="subs_mode" value="selected" style="width:auto"> Only the subscribers I tick in the list at the bottom (<span id="scount">0</span> ticked)</label></span></p>
   <p><label><input type="checkbox" name="test" value="1" checked style="width:auto"> <b>Test only</b> — send one sample of each kind to {{ admin_mail }} (untick for the real sending)</label></p>
   <button class="btn" {{ 'disabled' if job.running or not mail_ok }}>Send now</button>
 </form></div>
@@ -23,11 +25,22 @@
 
 <h2>Jama'ats</h2>
 <div class="wrap"><table class="fit">
-<tr><th>Jama'at</th><th>E-mail address</th><th class="n">Subscribers</th><th class="n">With e-mail</th><th class="n">Valid</th><th class="n">Expired</th></tr>
-{% for r in rows %}<tr><td>{{ r.name }}</td>
+<tr><th class="s"><input type="checkbox" id="jall" checked title="Tick / untick all" style="width:auto" form="sendform"></th><th>Jama'at</th><th>E-mail address</th><th class="n">Subscribers</th><th class="n">With e-mail</th><th class="n">Valid</th><th class="n">Expired</th></tr>
+{% for r in rows %}<tr><td class="s"><input type="checkbox" class="jc" name="jamaat_ids" value="{{ r.id }}" form="sendform" style="width:auto" {{ 'checked' if r.email and r.n else 'disabled' }}></td><td>{{ r.name }}</td>
 <td>{% if r.email %}{{ r.email }}{% else %}<span class="mut">— not set{% if is_superadmin %} (<a href="{{ url_for('jamaats_page') }}">add</a>){% endif %}</span>{% endif %}{% if r.bad %} <span style="color:var(--red)">invalid: {{ r.bad|join(', ') }}</span>{% endif %}</td>
 <td class="n">{{ r.n }}</td><td class="n">{{ r.mail }}</td><td class="n">{{ r.valid }}</td><td class="n">{{ r.expired }}</td></tr>{% endfor %}
 </table></div>
+
+<h2>Choose subscribers <span class="mut" style="font-size:14px;font-weight:400">(used when "Only the subscribers I tick" is chosen)</span></h2>
+<div class="bar"><input id="sfind" placeholder="Find by ID, name or Jama'at…" style="min-width:260px">
+  <button type="button" class="btn sm sec" id="sall">Tick all shown</button>
+  <button type="button" class="btn sm sec" id="snone">Untick all shown</button>
+  <button type="button" class="btn sm sec" id="sclear">Untick everything</button></div>
+<div class="wrap" style="max-height:380px;overflow:auto"><table class="fit" id="stable">
+<tr><th class="s"></th><th class="s">ID</th><th>Name</th><th>Jama'at</th><th>Status</th></tr>
+{% for r in subs %}<tr data-k="{{ (r.id|string ~ ' ' ~ r.name ~ ' ' ~ (r.jamaat or '') ~ ' ' ~ (r.local_id or ''))|lower }}">
+<td class="s"><input type="checkbox" class="sc" name="sub_ids" value="{{ r.id }}" form="sendform" style="width:auto"></td><td class="s">{{ r.id }}</td><td>{{ r.name }}</td><td>{{ r.jamaat or '' }}</td><td><span class="tag {{ r.status }}">{{ r.status }}</span></td></tr>
+{% else %}<tr><td colspan="5" class="mut">No subscriber has an e-mail address yet.</td></tr>{% endfor %}</table></div>
 
 <h2>Latest e-mails</h2>
 <div class="wrap"><table class="fit"><tr><th>Time</th><th>Kind</th><th>To</th><th>Subject</th><th>Result</th></tr>
@@ -35,6 +48,22 @@
 <td>{% if l.ok %}<span class="tag Valid">Sent</span>{% else %}<span class="tag Expired">Failed</span> {{ l.error }}{% endif %}</td></tr>
 {% else %}<tr><td colspan="5" class="mut">No e-mail sent yet.</td></tr>{% endfor %}</table></div>
 <script>
+(function(){
+  var jc=document.querySelectorAll('.jc'), sc=document.querySelectorAll('.sc');
+  function cnt(){document.getElementById('jcount').textContent=document.querySelectorAll('.jc:checked').length;
+    document.getElementById('scount').textContent=document.querySelectorAll('.sc:checked').length;}
+  document.getElementById('jall').addEventListener('change',function(){jc.forEach(function(c){if(!c.disabled)c.checked=this.checked}.bind(this));cnt();});
+  jc.forEach(function(c){c.addEventListener('change',cnt)}); sc.forEach(function(c){c.addEventListener('change',function(){
+    document.querySelector('input[name=subs_mode][value=selected]').checked=true;cnt();})});
+  function shown(){return Array.prototype.filter.call(document.querySelectorAll('#stable tr[data-k]'),function(r){return r.style.display!=='none'});}
+  document.getElementById('sfind').addEventListener('input',function(){var q=this.value.toLowerCase().trim();
+    document.querySelectorAll('#stable tr[data-k]').forEach(function(r){r.style.display=(!q||r.dataset.k.indexOf(q)>-1)?'':'none'});});
+  document.getElementById('sall').onclick=function(){shown().forEach(function(r){r.querySelector('.sc').checked=true});
+    document.querySelector('input[name=subs_mode][value=selected]').checked=true;cnt();};
+  document.getElementById('snone').onclick=function(){shown().forEach(function(r){r.querySelector('.sc').checked=false});cnt();};
+  document.getElementById('sclear').onclick=function(){sc.forEach(function(c){c.checked=false});cnt();};
+  cnt();
+})();
 (function(){
   var run={{ 'true' if job.running else 'false' }}, box=document.getElementById('prog');
   function draw(j){

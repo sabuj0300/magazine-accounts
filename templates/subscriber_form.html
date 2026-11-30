@@ -14,9 +14,12 @@
     {% else %}
     <input value="{{ user.jamaat }}" readonly style="width:100%">
     {% endif %}</div>
-  <div><label>Mobile{{ ' *' if new }}</label><input name="mobile" value="{{ s.mobile or '' }}" style="width:100%" {{ 'required' if new }}></div>
+  <div><label>Mobile 1{{ ' *' if new }} <span class="mut">(shown in all reports)</span></label><input name="mobile" value="{{ s.mobile or '' }}" style="width:100%" inputmode="tel" maxlength="20" {{ 'required' if new }}></div>
+  <div><label>Mobile 2 (optional)</label><input name="mobile2" value="{{ s.mobile2 or '' }}" style="width:100%" inputmode="tel" maxlength="20"></div>
+  <div><label>Mobile 3 (optional)</label><input name="mobile3" value="{{ s.mobile3 or '' }}" style="width:100%" inputmode="tel" maxlength="20"></div>
   <div><label>E-mail</label><input name="email" type="email" value="{{ s.email or '' }}" style="width:100%"></div>
 </div>
+<p class="mut" style="margin:0 0 8px">Mobile numbers: exactly 11 digits (01712345678). A number abroad: start with + and the country code (+447911123456) — any length is accepted.</p>
 <p><label>Address{{ ' *' if new }}</label><textarea name="address" rows="3" {{ 'required' if new }}>{{ s.address or '' }}</textarea></p>
 <p><label>Notes</label><textarea name="notes" rows="2">{{ s.notes or '' }}</textarea></p>
 <p><label style="display:inline"><input type="checkbox" name="by_hand" {{ 'checked' if s.by_hand }}> Delivered by hand (not by post)</label>

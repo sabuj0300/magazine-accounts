@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Pending approvals{% endblock %}
+{% block body %}
+<h1>Pending approvals</h1>
+<p class="mut">{% if can_decide %}A Manager asks to edit or delete a payment here. Approve to apply the change, or reject to leave the payment as it is.{% else %}Your requests to edit or delete a payment. The change is made when the Admin or the Author approves it.{% endif %}</p>
+{% for r in items %}
+<div class="card">
+  <div class="bar" style="margin-bottom:6px"><b>#{{ r.id }} {{ 'Edit' if r.kind=='edit' else 'Delete' }} payment</b>
+    <span class="tag {{ 'Valid' if r.status=='Approved' else ('Expired' if r.status=='Rejected' else 'No payment') }}">{{ r.status }}</span>
+    <span class="mut">by {{ r.username }} · {{ r.created_at }} · subscriber <a href="{{ url_for('subscriber_view', sid=r.subscriber_id) }}">#{{ r.subscriber_id }} {{ r.sub_name or '' }}</a> ({{ r.sub_jamaat or '' }})</span></div>
+  <div class="wrap"><table class="fit">
+    <tr><th></th><th>Payment date</th><th class="n">Amount</th><th>Valid until</th><th>Receipt</th><th>Book</th><th>Note</th></tr>
+    <tr><td><b>Now</b></td><td>{{ r.old.paid_date|dmy }}</td><td class="n">{{ r.old.amount|money }}</td><td>{{ r.old.expiry_date|dmy }}</td><td>{{ r.old.receipt_no or '' }}</td><td>{{ r.old.book_no or '' }}</td><td>{{ r.old.note or '' }}</td></tr>
+    {% if r.kind=='edit' %}<tr><td><b>Requested</b></td><td>{{ r.new.paid_date|dmy }}</td><td class="n">{{ r.new.amount|money }}</td><td>{{ r.new.expiry_date|dmy }}</td><td>{{ r.new.receipt_no or '' }}</td><td>{{ r.new.book_no or '' }}</td><td>{{ r.new.note or '' }}</td></tr>
+    {% else %}<tr><td colspan="7" style="color:var(--red)"><b>Request: delete this payment</b></td></tr>{% endif %}
+  </table></div>
+  {% if r.status!='Pending' %}<p class="mut" style="margin:6px 0 0">{{ r.status }} by {{ r.decided_by }} · {{ r.decided_at }}{% if r.note %} — {{ r.note }}{% endif %}</p>
+  {% elif can_decide %}
+  <form method="post" action="{{ url_for('pending_decide', rid=r.id) }}" class="bar" style="margin:8px 0 0">
+    <input name="note" placeholder="Note (optional)" style="min-width:240px">
+    <button class="btn" name="action" value="approve" onclick="return confirm('Approve and apply this change now?')">Approve</button>
+    <button class="btn red" name="action" value="reject">Reject</button></form>{% endif %}
+</div>
+{% else %}<p class="mut">Nothing here.</p>{% endfor %}
+{% endblock %}
