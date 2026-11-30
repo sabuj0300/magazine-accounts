@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Suggestions &amp; problems{% endblock %}
+{% block body %}
+<h1>Suggestions &amp; problems</h1>
+{% if not is_superadmin %}
+<p class="mut">Write here if you have a suggestion or a problem with the site. Only the Admin reads it and the answer will appear below.</p>
+<div class="card"><form method="post">
+  <div class="filters" style="margin:0 0 8px">
+    <div><label>Type</label><select name="kind">{% for k in kinds %}<option>{{ k }}</option>{% endfor %}</select></div>
+    <div style="flex:1"><label>Subject</label><input name="subject" maxlength="150" required style="width:100%"></div></div>
+  <label>Your message</label><textarea name="message" rows="5" maxlength="4000" required></textarea>
+  <p><button class="btn">Send to Admin</button></p></form></div>
+<h2>My messages</h2>
+{% else %}
+<form class="filters" method="get"><div><label>Show</label><select name="status" onchange="this.form.submit()"><option value="">All</option>{% for x in statuses %}<option {{ 'selected' if x==st }}>{{ x }}</option>{% endfor %}</select></div></form>
+{% if not mail_ok %}<div class="flash warning">E-mail is not set up yet, so new messages are not forwarded to the mailbox. They are still saved here.</div>{% endif %}
+{% endif %}
+{% for f in items %}
+<div class="card">
+  <div class="bar" style="margin-bottom:4px"><b>#{{ f.id }} {{ f.subject }}</b> <span class="tag {{ 'Valid' if f.status=='Resolved' else ('No payment' if f.status in ('New','In progress') else 'Inactive') }}">{{ f.status }}</span>
+  <span class="mut">{{ f.kind }} · {{ f.username }} ({{ f.jamaat }}) · {{ f.created_at }}</span></div>
+  <div style="white-space:pre-wrap">{{ f.message }}</div>
+  {% if f.reply %}<div style="margin-top:8px;padding:8px 10px;background:#eef6ee;border-radius:8px"><b>Admin's answer</b> <span class="mut">{{ f.replied_at }}</span><div style="white-space:pre-wrap">{{ f.reply }}</div></div>{% endif %}
+  {% if is_superadmin %}<form method="post" action="{{ url_for('feedback_reply', fid=f.id) }}" style="margin-top:8px">
+    <input type="hidden" name="back_status" value="{{ st }}">
+    <textarea name="reply" rows="2" placeholder="Write the answer (optional)">{{ f.reply or '' }}</textarea>
+    <div class="bar" style="margin:6px 0 0"><select name="status">{% for x in statuses %}<option {{ 'selected' if x==f.status }}>{{ x }}</option>{% endfor %}</select>
+    <button class="btn sm">Save</button></div></form>{% endif %}
+</div>
+{% else %}<p class="mut">Nothing here yet.</p>{% endfor %}
+{% endblock %}

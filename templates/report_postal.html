@@ -9,6 +9,7 @@
 .lbl .jm{font-size:10.5pt;color:#1f6f43;font-weight:600;margin-bottom:1mm}
 .lbl .ad{font-size:11pt;white-space:pre-line}
 .lbl .ad.none{color:#b3261e;font-style:italic}
+.lbl .mb{font-size:10.5pt;margin-top:1mm}
 .pgno{position:relative}
 .scroller{overflow-x:auto}
 @media print{
@@ -46,7 +47,8 @@
 <div class="sheet" style="grid-template-rows:repeat({{ rows_per_col }},1fr)">
   {% for r in pg %}
   <div class="lbl"><div class="nm">{{ r.name }}</div><div class="jm">{{ r.jamaat or '' }}</div>
-    {% if r.address %}<div class="ad">{{ r.address }}</div>{% else %}<div class="ad none">(address missing)</div>{% endif %}</div>
+    {% if r.address %}<div class="ad">{{ r.address }}</div>{% else %}<div class="ad none">(address missing)</div>{% endif %}
+    {% if r.mobile %}<div class="mb">Mobile: {{ r.mobile }}</div>{% endif %}</div>
   {% endfor %}
 </div>
 {% else %}<p class="mut">No subscribers found.</p>{% endfor %}

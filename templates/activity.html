@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Activity log{% endblock %}
+{% block body %}
+<div class="bar"><h1 style="margin:0">Activity log</h1><span style="flex:1"></span>
+  <a class="btn sec" href="{{ url_for('activity_download') }}">Download ALL logs (Excel)</a></div>
+<p class="mut">The screen shows the last 3 months (from {{ cutoff|dmy }}). Older lines ({{ older }}) are never deleted and are in the
+ Excel download and in every backup. Total lines kept: {{ all_total }}. "Changes" = anything added, edited, deleted or sent.</p>
+
+<h2>Users (last 3 months)</h2>
+<div class="wrap"><table class="fit">
+<tr><th>User</th><th>Role</th><th>Jama'at</th><th>Now</th><th>Last seen</th><th class="n">Logins</th><th class="n">Failed</th><th class="n">Changes</th><th>Last login</th><th>Last change</th></tr>
+{% for r in rows %}<tr>
+<td><a href="{{ url_for('activity_page', user=r.username) }}"><b>{{ r.username }}</b></a></td><td>{{ r.role }}</td><td>{{ r.jamaat or '—' }}</td>
+<td>{% if r.online %}<span class="tag Valid">Online</span>{% else %}<span class="tag Inactive">Offline</span>{% endif %}</td>
+<td>{{ r.last_seen or '—' }}</td><td class="n">{{ r.logins }}</td><td class="n">{{ r.fails }}</td><td class="n">{{ r.changes }}</td>
+<td>{{ r.last_login or '—' }}</td><td>{{ r.last_change or '—' }}</td></tr>{% endfor %}
+</table></div>
+
+<h2>Details</h2>
+<form class="filters" method="get">
+  <div><label>User</label><select name="user"><option value="">All users</option>{% for u in usernames %}<option {{ 'selected' if u==f_user }}>{{ u }}</option>{% endfor %}</select></div>
+  <div><label>Show</label><select name="kind"><option value="all">Everything</option><option value="access" {{ 'selected' if kind=='access' }}>Login / logout only</option><option value="change" {{ 'selected' if kind=='change' }}>Changes only</option></select></div>
+  <div><label>From</label><input type="date" name="from" value="{{ d_from }}" min="{{ cutoff }}"></div>
+  <div><label>To</label><input type="date" name="to" value="{{ d_to }}"></div>
+  <button class="btn">Show</button>
+  <a class="btn sec" href="{{ url_for('activity_download', **qs) }}">Download this range</a>
+</form>
+<p class="mut">{{ total }} lines.</p>
+<div class="wrap"><table class="fit">
+<tr><th>Date &amp; time</th><th>User</th><th>Role</th><th>Action</th><th>Details</th><th>IP</th></tr>
+{% for l in log %}<tr><td class="s">{{ l.ts }}</td><td class="s">{{ l.username or '—' }}</td><td class="s">{{ l.role or '' }}</td>
+<td class="s"><b>{{ l.action }}</b></td><td style="white-space:normal">{{ l.detail }}</td><td class="s">{{ l.ip }}</td></tr>
+{% else %}<tr><td colspan="6" class="mut">Nothing in this range.</td></tr>{% endfor %}</table></div>
+<div class="pager">{% if page>1 %}<a href="{{ url_for('activity_page', user=f_user, kind=kind, page=page-1, **qs) }}">‹ Newer</a>{% endif %}
+Page {{ page }} / {{ pages }}
+{% if page<pages %}<a href="{{ url_for('activity_page', user=f_user, kind=kind, page=page+1, **qs) }}">Older ›</a>{% endif %}</div>
+{% endblock %}

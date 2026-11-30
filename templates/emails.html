@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Send e-mails{% endblock %}
+{% block body %}
+<h1>Send validity &amp; payment status by e-mail</h1>
+{% if not mail_ok %}<div class="flash danger">E-mail is not set up yet. Add the Gmail permission and the settings on Render (see the guide), then come back.</div>{% endif %}
+<p class="mut">One click sends each Jama'at its subscriber list (to the Jama'at's e-mail address) and each subscriber his own validity and payment status (to his own e-mail). Gmail allows about 500 messages a day.</p>
+
+<div class="card">
+<form method="post" action="{{ url_for('emails_send') }}" onsubmit="return confirm(this.test.checked ? 'Send TEST messages to {{ admin_mail }} ?' : 'Send the e-mails now to {{ n_j }} Jama\'ats and the subscribers selected?')">
+  <p><label><input type="checkbox" name="send_jamaat" value="1" checked style="width:auto"> <b>Jama'at lists</b> — to {{ n_j }} Jama'at(s) that have an e-mail address</label><br>
+  <span style="margin-left:24px">List: <select name="jamaat_filter"><option value="all">All subscribers</option><option value="expired">Only expired / no payment</option></select></span></p>
+  <p><label><input type="checkbox" name="send_subs" value="1" checked style="width:auto"> <b>Each subscriber's own status</b> — up to {{ n_s }} subscriber(s) with an e-mail address</label><br>
+  <span style="margin-left:24px">Send to: <select name="subs_filter"><option value="all">All active subscribers with e-mail</option><option value="expired">Only expired / no payment</option><option value="due">Expired + expiring in 60 days</option></select></span></p>
+  <p><label><input type="checkbox" name="test" value="1" checked style="width:auto"> <b>Test only</b> — send one sample of each kind to {{ admin_mail }} (untick for the real sending)</label></p>
+  <button class="btn" {{ 'disabled' if job.running or not mail_ok }}>Send now</button>
+</form></div>
+
+<div class="card" id="prog" {% if not job.started %}style="display:none"{% endif %}>
+  <b>Progress</b> <span id="plabel" class="mut">{{ job.label }}</span>
+  <div style="background:#e4e8e4;border-radius:99px;height:12px;margin:8px 0"><div id="pbar" style="background:var(--g);height:12px;border-radius:99px;width:0"></div></div>
+  <div id="ptext"></div><ul id="perr" style="color:var(--red)"></ul>
+</div>
+
+<h2>Jama'ats</h2>
+<div class="wrap"><table class="fit">
+<tr><th>Jama'at</th><th>E-mail address</th><th class="n">Subscribers</th><th class="n">With e-mail</th><th class="n">Valid</th><th class="n">Expired</th></tr>
+{% for r in rows %}<tr><td>{{ r.name }}</td>
+<td>{% if r.email %}{{ r.email }}{% else %}<span class="mut">— not set{% if is_superadmin %} (<a href="{{ url_for('jamaats_page') }}">add</a>){% endif %}</span>{% endif %}{% if r.bad %} <span style="color:var(--red)">invalid: {{ r.bad|join(', ') }}</span>{% endif %}</td>
+<td class="n">{{ r.n }}</td><td class="n">{{ r.mail }}</td><td class="n">{{ r.valid }}</td><td class="n">{{ r.expired }}</td></tr>{% endfor %}
+</table></div>
+
+<h2>Latest e-mails</h2>
+<div class="wrap"><table class="fit"><tr><th>Time</th><th>Kind</th><th>To</th><th>Subject</th><th>Result</th></tr>
+{% for l in log %}<tr><td class="s">{{ l.ts }}</td><td class="s">{{ l.kind }}</td><td>{{ l.recipient }}</td><td style="white-space:normal">{{ l.subject }}</td>
+<td>{% if l.ok %}<span class="tag Valid">Sent</span>{% else %}<span class="tag Expired">Failed</span> {{ l.error }}{% endif %}</td></tr>
+{% else %}<tr><td colspan="5" class="mut">No e-mail sent yet.</td></tr>{% endfor %}</table></div>
+<script>
+(function(){
+  var run={{ 'true' if job.running else 'false' }}, box=document.getElementById('prog');
+  function draw(j){
+    box.style.display=j.started?'block':'none';
+    document.getElementById('plabel').textContent=j.label?'('+j.label+')':'';
+    var p=j.total?Math.round(100*j.done/j.total):(j.running?0:100);
+    document.getElementById('pbar').style.width=p+'%';
+    document.getElementById('ptext').textContent=(j.running?'Sending… ':'Finished at '+j.finished+'. ')+j.done+' of '+j.total+' done — '+j.ok+' sent, '+j.failed+' failed.';
+    var u=document.getElementById('perr');u.innerHTML='';
+    (j.errors||[]).forEach(function(e){var li=document.createElement('li');li.textContent=e;u.appendChild(li);});
+  }
+  function poll(){fetch('{{ url_for("emails_status") }}',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(j){
+    draw(j); if(j.running){setTimeout(poll,2000);} else if(run){location.reload();}}).catch(function(){setTimeout(poll,5000)});}
+  if(run||{{ 'true' if job.started else 'false' }}){poll();}
+})();
+</script>
+{% endblock %}

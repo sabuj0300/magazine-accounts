@@ -6,6 +6,7 @@
   <span style="flex:1"></span>
   {% if can_pay %}<a class="btn" href="{{ url_for('payment_new', sid=s.id) }}">+ New payment</a>{% endif %}
   {% if can_edit %}<a class="btn sec" href="{{ url_for('subscriber_edit', sid=s.id) }}">Edit</a>{% endif %}
+  {% if can_edit and s.email %}<form method="post" action="{{ url_for('subscriber_email', sid=s.id) }}" style="display:inline" onsubmit="return confirm('E-mail the validity and payment status to {{ s.email }}?')"><button class="btn sec">E-mail status</button></form>{% endif %}
   <a class="btn sec" href="#" onclick="window.print();return false">Print</a>
 </div>
 <div class="card row">

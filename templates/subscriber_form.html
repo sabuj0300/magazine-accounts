@@ -7,17 +7,17 @@
   <div><label>Name *</label><input name="name" value="{{ s.name or '' }}" required style="width:100%"></div>
   <div><label>Local ID (member number in the Jama'at)</label><input name="local_id" value="{{ s.local_id or '' }}" style="width:100%"></div>
   <div><label>Father's name</label><input name="father_name" value="{{ s.father_name or '' }}" style="width:100%"></div>
-  <div><label>Jama'at{% if is_admin %} (pick from the list){% endif %}</label>
+  <div><label>Jama'at{{ ' *' if new }}{% if is_admin %} (pick from the list){% endif %}</label>
     {% if is_admin %}
-    <select name="jamaat_name" style="width:100%"><option value="">— choose —</option>
+    <select name="jamaat_name" style="width:100%" {{ 'required' if new }}><option value="">— choose —</option>
       {% for j in jamaats %}<option value="{{ j.name }}" {{ 'selected' if j.name==s.jamaat }}>{{ j.name }}</option>{% endfor %}</select>
     {% else %}
     <input value="{{ user.jamaat }}" readonly style="width:100%">
     {% endif %}</div>
-  <div><label>Mobile</label><input name="mobile" value="{{ s.mobile or '' }}" style="width:100%"></div>
+  <div><label>Mobile{{ ' *' if new }}</label><input name="mobile" value="{{ s.mobile or '' }}" style="width:100%" {{ 'required' if new }}></div>
   <div><label>E-mail</label><input name="email" type="email" value="{{ s.email or '' }}" style="width:100%"></div>
 </div>
-<p><label>Address</label><textarea name="address" rows="3">{{ s.address or '' }}</textarea></p>
+<p><label>Address{{ ' *' if new }}</label><textarea name="address" rows="3" {{ 'required' if new }}>{{ s.address or '' }}</textarea></p>
 <p><label>Notes</label><textarea name="notes" rows="2">{{ s.notes or '' }}</textarea></p>
 <p><label style="display:inline"><input type="checkbox" name="by_hand" {{ 'checked' if s.by_hand }}> Delivered by hand (not by post)</label>
 &nbsp;&nbsp;<label style="display:inline"><input type="checkbox" name="active" {{ 'checked' if s.active }}> Active</label></p>
