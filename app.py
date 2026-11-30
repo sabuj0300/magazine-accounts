@@ -1012,22 +1012,27 @@ def report_expiry():
     found = db.get_db().execute(
         f"SELECT * FROM v_subscribers WHERE {' AND '.join(where) or '1=1'}{order_sql(sort, d)}", args).fetchall()
     rows = []
+    t = today()
+    target = date(fy_end_of(t).year + extra, 6, 30)         # last date of the running FY, or of the next FY
     for r in found:
         x = dict(r)
-        q = renewal_quote(r["expiry"], extra)
-        x["amt"], x["issues"], x["until"] = q["amount"], q["issues"], q["until"]
+        exp = parse_date((r["expiry"] or "")[:10])
+        start = exp + timedelta(days=1) if exp else t        # counted from the expiry date
+        if start <= target:
+            x["amt"], x["until"] = amount_for(issues_between(start, target)), target
+        else:                                                # already paid beyond that date: nothing to pay
+            x["amt"], x["until"] = 0, exp
         rows.append(x)
     total_amt = sum(r["amt"] for r in rows)
-    total_issues = sum(r["issues"] for r in rows)
     if request.args.get("format") == "xlsx":
         return xlsx_response("Expiry", ["ID", "Local ID", "Name", "Jamaat", "Mobile", "Address", "Expiry date",
-                             "Issues to pay", "Amount to pay", "Active until"],
+                             "Amount to pay", "Active until"],
                              [(r["id"], r["local_id"], r["name"], r["jamaat"], r["mobile"], r["address"],
-                               dmy(r["expiry"]), r["issues"], r["amt"], dmy(r["until"])) for r in rows],
+                               dmy(r["expiry"]), r["amt"], dmy(r["until"])) for r in rows],
                              "expiry_report")
     return render_template("report_expiry.html", rows=rows, mode=mode, d_from=d_from, d_to=d_to, jam=jam,
                            jamaats=jamaat_list(), sort=sort, dir=d, pay_to=pay_to, sid=sid, q=q,
-                           total_amt=total_amt, total_issues=total_issues)
+                           total_amt=total_amt)
 
 
 @app.route("/reports/yearly")
