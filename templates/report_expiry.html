@@ -4,6 +4,8 @@
 {% block body %}
 <h1>Subscription expiry &amp; renewal <span class="mut" style="font-size:15px">({{ rows|length }})</span></h1>
 <form class="filters">
+  <div><label>Find by ID only</label><input name="sid" value="{{ sid }}" size="10" inputmode="numeric" pattern="[0-9]*" placeholder="Subscriber ID"></div>
+  <div><label>Search other fields</label><input name="q" value="{{ q }}" size="22" placeholder="Name, mobile, address, Jama'at…"></div>
   <div><label>Show</label><select name="mode" onchange="this.form.submit()">
     <option value="upcoming" {{ 'selected' if mode=='upcoming' }}>Expiring between dates</option>
     <option value="expired" {{ 'selected' if mode=='expired' }}>Already expired</option></select></div>
@@ -19,9 +21,10 @@
     <option value="next" {{ 'selected' if pay_to=='next' }}>Till 30 June + one more full year (24 issues)</option></select></div>
   {{ sort_select(sort, dir) }}
   <button class="btn">Show</button>
-  <a class="btn sec" href="{{ url_for('report_expiry') }}?mode={{ mode }}&from={{ d_from }}&to={{ d_to }}&jamaat={{ jam }}&pay_to={{ pay_to }}&sort={{ sort }}&dir={{ dir }}&format=xlsx">Download Excel</a>
+  <a class="btn sec" href="{{ url_for('report_expiry') }}?mode={{ mode }}&from={{ d_from }}&to={{ d_to }}&jamaat={{ jam }}&pay_to={{ pay_to }}&sort={{ sort }}&dir={{ dir }}&sid={{ sid }}&q={{ q|urlencode }}&format=xlsx">Download Excel</a>
   <a class="btn sec" href="#" onclick="window.print();return false">Print</a>
 </form>
+{% if sid or q %}<p class="mut"><b>Search result:</b> the date range and the Show setting are ignored while you search; clear both boxes to go back to the expiry list.</p>{% endif %}
 <p class="mut">Price: ৳{{ FEE }} for 24 issues = ৳{{ '%.2f'|format(FEE/24) }} per issue.
 <b>Amount to pay</b> = the issues still to be covered, from the day after the expiry date (or from today if already expired)
 up to the <b>30 June that ends that financial year</b>, so after this top-up the subscriber simply pays the round yearly fee of ৳{{ FEE }} from July.</p>

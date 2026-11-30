@@ -22,6 +22,22 @@
   {% if s.notes %}<div style="grid-column:1/-1"><span class="mut">Notes</span><br>{{ s.notes }}</div>{% endif %}
 </div>
 
+<div class="card">
+  <h2 style="margin-top:0">Payment due after the valid date</h2>
+  <p>Subscription valid until <b>{{ s.expiry|dmy or '—' }}</b>
+  {% if s.status=='Expired' %}— <span style="color:#b42318"><b>expired {{ overdue }} day{{ '' if overdue==1 else 's' }} ago</b></span>
+  {% elif s.status=='Valid' %}— <span style="color:#1f6f43"><b>still valid</b></span>
+  {% elif s.status=='No payment' %}— <b>no payment yet</b>{% endif %}.
+  The amounts below are counted from <b>{{ due[0]['from']|dmy if due else '' }}</b> (the day after the valid date, or today if there is no payment).</p>
+  <div class="wrap"><table>
+  <tr><th>If the subscriber pays…</th><th>Covers</th><th class="n">Issues</th><th class="n">Amount (৳)</th><th>Then valid until</th></tr>
+  {% for o in due %}
+  <tr><td>{{ o.label }}{% for x in o.same %}<br><span class="mut" style="font-size:12px">also: {{ x }}</span>{% endfor %}</td>
+  <td>{{ o['from']|dmy }} → {{ o.until|dmy }}</td><td class="n">{{ o.issues }}</td>
+  <td class="n"><b>{{ o.amount|money }}</b></td><td><b>{{ o.until|dmy }}</b></td></tr>
+  {% endfor %}</table></div>
+</div>
+
 <h2>Payment history (by financial year, July–June)</h2>
 {% for y, pays in by_fy.items() %}
 <div class="wrap" style="margin-bottom:12px"><table>

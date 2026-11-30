@@ -9,6 +9,27 @@
   <a class="btn sec" href="#" onclick="window.print();return false">Print</a>
 </form>
 
+<form class="filters card" style="margin-bottom:16px">
+  <div><b>Search payments date to date</b><br><span class="mut" style="font-size:12px">any dates, across financial years</span></div>
+  <div><label>From</label><input type="date" name="pf" value="{{ pf }}"></div>
+  <div><label>To</label><input type="date" name="pt" value="{{ pt }}"></div>
+  <input type="hidden" name="fy" value="{{ y }}">
+  <button class="btn">Search</button>
+  {% if found is not none %}<a class="btn sec" href="{{ url_for('report_yearly', fy=y) }}">Clear</a>
+  <a class="btn sec" href="{{ url_for('report_yearly', fy=y, pf=pf, pt=pt, format='xlsx') }}">Download this search (Excel)</a>{% endif %}
+</form>
+{% if found is not none %}
+<h2>Payments {% if pf %}from {{ pf|dmy }}{% endif %} {% if pt %}to {{ pt|dmy }}{% endif %}
+ <span class="mut" style="font-size:15px">— {{ found|length }} payments, ৳ {{ found_total|money }}</span></h2>
+<div class="wrap" style="margin-bottom:20px"><table>
+<tr><th>Date</th><th>Receipt</th><th>Book</th><th>ID</th><th>Local ID</th><th>Name</th><th>Jama'at</th><th class="n">Amount</th><th>Valid until</th></tr>
+{% for p in found %}<tr><td>{{ p.paid_date|dmy }}</td><td>{{ p.receipt_no or '' }}</td><td>{{ p.book_no or '' }}</td><td>{{ p.subscriber_id }}</td><td>{{ p.local_id or '' }}</td>
+<td><a href="{{ url_for('subscriber_view', sid=p.subscriber_id) }}">{{ p.name }}</a></td><td>{{ p.jamaat }}</td><td class="n">{{ p.amount|money }}</td><td>{{ p.expiry_date|dmy }}</td></tr>
+{% else %}<tr><td colspan="9" class="mut">No payments in these dates.</td></tr>{% endfor %}
+<tr><th colspan="7">Total</th><th class="n">{{ found_total|money }}</th><th></th></tr>
+</table></div>
+{% endif %}
+
 <div class="grid" style="margin-bottom:16px">
   <div class="stat"><b>৳ {{ total|money }}</b><span>Total collected</span></div>
   <div class="stat"><b>{{ payments|length }}</b><span>Payments</span></div>

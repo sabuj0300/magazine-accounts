@@ -4,7 +4,8 @@
 {% block body %}
 <h1>Subscribers <span class="mut" style="font-size:15px">({{ total }}){% if not is_admin %} — {{ user.jamaat }}{% endif %}</span></h1>
 <form class="filters">
-  <div><label>Search</label><input name="q" value="{{ q }}" size="24" placeholder="Name, ID, Local ID, mobile…"></div>
+  <div><label>Find by ID only</label><input name="sid" value="{{ sid }}" size="10" inputmode="numeric" pattern="[0-9]*" placeholder="Subscriber ID"></div>
+  <div><label>Search</label><input name="q" value="{{ q }}" size="24" placeholder="Name, Local ID, mobile…"></div>
   {% if is_admin %}
   <div><label>Jama'at</label><select name="jamaat"><option value="">All</option><option value="none" {{ 'selected' if jam=='none' }}>(No Jama'at)</option>
     {% for j in jamaats %}<option value="{{ j.id }}" {{ 'selected' if jam==j.id|string }}>{{ j.name }}</option>{% endfor %}</select></div>
