@@ -64,11 +64,12 @@ def _vals(row):
 
 TABLES = [("jamaats", "id,name,email"),
           ("users", "id,username,password_hash,role,jamaat_id"),
-          ("subscribers", "id,local_id,name,father_name,jamaat_id,address,mobile,email,by_hand,active,notes,created_at"),
+          ("subscribers", "id,local_id,name,father_name,jamaat_id,address,mobile,mobile2,mobile3,email,by_hand,active,notes,created_at"),
           ("payments", "id,subscriber_id,receipt_no,book_no,paid_date,amount,expiry_date,note,created_at"),
           ("activity_log", "id,ts,user_id,username,role,action,detail,ip"),
           ("feedback", "id,created_at,user_id,username,jamaat,kind,subject,message,status,reply,replied_at,replied_by"),
-          ("email_log", "id,ts,kind,recipient,subject,ok,error,by_user")]
+          ("email_log", "id,ts,kind,recipient,subject,ok,error,by_user,subscriber_id"),
+          ("change_requests", "id,created_at,user_id,username,kind,payment_id,subscriber_id,old_json,new_json,status,decided_by,decided_at,note")]
 
 
 def copy_to_sqlite(src, path):

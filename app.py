@@ -244,7 +244,7 @@ def load_user():
     if u["role"] == "viewer":                 # read-only role: block every way of changing data
         ep = request.endpoint or ""
         if ep in VIEWER_BLOCKED or (request.method not in ("GET", "HEAD", "OPTIONS")
-                                    and ep not in ("login", "logout", "account_password", "static", "feedback_page")):
+                                    and ep not in ("login", "logout", "account_password", "static", "feedback_page", "pending_decide")):
             abort(403)
 
 
@@ -380,7 +380,7 @@ def inject():
     return dict(fy_label=fy_label, FEE=FEE_PER_YEAR, today=today().isoformat(),
                 current_fy=fy_of(today()), user=g.get("user"), is_admin=is_admin(), is_superadmin=is_superadmin(),
                 can_pay=can_pay(), can_edit=not is_viewer(), sort_url=sort_url, sort_mark=sort_mark, page_url=page_url,
-                sort_labels=SORT_LABELS, app_version=APP_VERSION, new_feedback=_new_feedback())
+                sort_labels=SORT_LABELS, app_version=APP_VERSION, new_feedback=_new_feedback(), pending_count=_pending_count())
 
 
 # ------------------------------------------------------------------ misc helpers
@@ -660,9 +660,9 @@ def subscribers():
             where.append("1=0")
     if q:
         where.append("(name LIKE ? OR father_name LIKE ? OR mobile LIKE ? OR address LIKE ? "
-                     "OR local_id LIKE ? OR CAST(id AS TEXT)=?)")
+                     "OR local_id LIKE ? OR CAST(id AS TEXT)=? OR mobile2 LIKE ? OR mobile3 LIKE ?)")
         like = f"%{q}%"
-        args += [like, like, like, like, like, q]
+        args += [like, like, like, like, like, q, like, like]
     if jam == "none":
         where.append("jamaat_id IS NULL")
     elif jam and is_admin():
@@ -687,6 +687,7 @@ def _sub_form_data(existing=None):
         name=f.get("name", "").strip(), local_id=f.get("local_id", "").strip() or None,
         father_name=f.get("father_name", "").strip() or None,
         address=f.get("address", "").strip() or None, mobile=f.get("mobile", "").strip() or None,
+        mobile2=f.get("mobile2", "").strip() or None, mobile3=f.get("mobile3", "").strip() or None,
         email=f.get("email", "").strip() or None, by_hand=1 if f.get("by_hand") else 0,
         active=1 if f.get("active") else 0, notes=f.get("notes", "").strip() or None)
     if is_admin():
@@ -705,6 +706,42 @@ def _sub_form_data(existing=None):
         d["jamaat_id"] = g.user["jamaat_id"]
         d["jamaat"] = g.user["jamaat"]
     return d
+
+
+MOBILE_HELP = ("a Bangladesh number must be exactly 11 digits (for example 01712345678). "
+               "For a number abroad start with + and the country code (for example +447911123456).")
+
+
+def check_mobile(raw):
+    """(clean number, error). Bangladesh numbers: exactly 11 digits. Abroad (+ and a foreign country code
+    or 00 prefix): any length from 6 to 15 digits."""
+    raw = (raw or "").strip()
+    if not raw:
+        return None, None
+    compact = re.sub(r"[\s\-().]", "", raw)
+    bad = (raw, f"Mobile \"{raw}\": {MOBILE_HELP}")
+    if not re.fullmatch(r"\+?\d+", compact):
+        return bad
+    digits = compact.lstrip("+")
+    if compact.startswith("+") or digits.startswith("00"):
+        d = digits[2:] if digits.startswith("00") and not compact.startswith("+") else digits
+        if d.startswith("880"):                       # +880 1712 345678 = a Bangladesh number
+            local = d[3:] if d[3:].startswith("0") else "0" + d[3:]
+            return (local, None) if len(local) == 11 else bad
+        return ("+" + d, None) if 6 <= len(d) <= 15 else bad
+    return (digits, None) if len(digits) == 11 else bad
+
+
+def clean_mobiles(d, old=None):
+    """Validate the three mobile boxes (only the ones that changed, when editing). Returns an error text or None."""
+    for k in ("mobile", "mobile2", "mobile3"):
+        if old is not None and (d[k] or "") == (old[k] or ""):
+            continue
+        val, err = check_mobile(d[k])
+        if err:
+            return err
+        d[k] = val
+    return None
 
 
 def _mob_key(m):
@@ -754,6 +791,7 @@ def subscriber_new():
         elif not d["name"]:
             err = "Name is required."
         else:
+            mob_err = clean_mobiles(dict(d)) if d["mobile"] else None
             dup = duplicate_member(d["name"], d["mobile"])
             c = local_id_conflict(d["jamaat_id"], d["local_id"])
             if dup:
@@ -762,6 +800,8 @@ def subscriber_new():
                 err = "Please choose the Jama'at from the list."
             elif not d["mobile"]:
                 err = "Mobile number is required."
+            elif mob_err or clean_mobiles(d):
+                err = mob_err or clean_mobiles(d)
             elif not d["address"]:
                 err = "Address is required."
             elif c:
@@ -771,8 +811,8 @@ def subscriber_new():
             return render_template("subscriber_form.html", s=d, jamaats=jamaat_list(), new=True)
         con = db.get_db()
         cur = con.execute(
-            """INSERT INTO subscribers(local_id,name,father_name,jamaat_id,address,mobile,email,by_hand,active,notes)
-               VALUES (:local_id,:name,:father_name,:jamaat_id,:address,:mobile,:email,:by_hand,:active,:notes)""", d)
+            """INSERT INTO subscribers(local_id,name,father_name,jamaat_id,address,mobile,mobile2,mobile3,email,by_hand,active,notes)
+               VALUES (:local_id,:name,:father_name,:jamaat_id,:address,:mobile,:mobile2,:mobile3,:email,:by_hand,:active,:notes)""", d)
         con.commit()
         if can_pay():
             flash(f"Subscriber added with ID {cur.lastrowid}. Now record the first payment.", "success")
@@ -799,8 +839,11 @@ def subscriber_edit(sid):
             err = "Name is required."
         else:
             c = local_id_conflict(d["jamaat_id"], d["local_id"], exclude=sid)
+            mob_err = clean_mobiles(d, old=s)
             dup = duplicate_member(d["name"], d["mobile"], exclude=sid)
-            if dup:
+            if mob_err:
+                err = mob_err
+            elif dup:
                 err = dup_message(dup)
             elif c:
                 err = f"Local ID {d['local_id']} is already used in this Jama'at by #{c['id']} {c['name']}."
@@ -810,7 +853,7 @@ def subscriber_edit(sid):
             return render_template("subscriber_form.html", s=d, jamaats=jamaat_list(), new=False)
         d["id"] = sid
         con.execute("""UPDATE subscribers SET local_id=:local_id, name=:name, father_name=:father_name,
-                       jamaat_id=:jamaat_id, address=:address, mobile=:mobile, email=:email,
+                       jamaat_id=:jamaat_id, address=:address, mobile=:mobile, mobile2=:mobile2, mobile3=:mobile3, email=:email,
                        by_hand=:by_hand, active=:active, notes=:notes WHERE id=:id""", d)
         con.commit()
         flash("Subscriber updated.", "success")
@@ -822,14 +865,18 @@ def subscriber_edit(sid):
 @login_required
 def subscriber_view(sid):
     s = load_sub(sid)
-    pays = db.get_db().execute("SELECT * FROM payments WHERE subscriber_id=? ORDER BY paid_date, id",
-                               (sid,)).fetchall()
-    by_fy = {}
-    for p in pays:
-        by_fy.setdefault(fy_of(p["paid_date"]), []).append(p)
+    con = db.get_db()
+    allp = con.execute("SELECT * FROM payments WHERE subscriber_id=? ORDER BY paid_date DESC, id DESC",
+                       (sid,)).fetchall()
+    show_all = bool(request.args.get("all"))
+    pays = [dict(p, fy=fy_of(p["paid_date"])) for p in (allp if show_all else allp[:5])]
+    pending_ids = {r[0] for r in con.execute(
+        "SELECT payment_id FROM change_requests WHERE subscriber_id=? AND status='Pending'", (sid,)).fetchall()}
+    last_mail = con.execute("SELECT MAX(ts) FROM email_log WHERE subscriber_id=? AND ok=1", (sid,)).fetchone()[0]
     exp = parse_date((s["expiry"] or "")[:10])
     overdue = (today() - exp).days if exp and exp < today() else 0
-    return render_template("subscriber_view.html", s=s, by_fy=dict(sorted(by_fy.items(), reverse=True)),
+    return render_template("subscriber_view.html", s=s, pays=pays, n_pays=len(allp), show_all=show_all,
+                           pending_ids=pending_ids, last_mail=last_mail,
                            due=pay_options(s["expiry"]), overdue=overdue)
 
 
@@ -841,7 +888,8 @@ def _current_expiry(sid, exclude_payment=None):
     return r[0]
 
 
-def _save_payment(sid, pid=None):
+def _read_payment(sid, pid=None):
+    """Read and check the payment form. Returns the values tuple, or None (an error was flashed)."""
     f = request.form
     paid = parse_date(f.get("paid_date"))
     exp = parse_date(f.get("expiry_date"))
@@ -851,7 +899,7 @@ def _save_payment(sid, pid=None):
         amount = None
     if not paid or not exp or not amount or amount <= 0:
         flash("Payment date, a positive amount and an expiry date are required.", "danger")
-        return False
+        return None
     vals = (f.get("receipt_no", "").strip() or None, f.get("book_no", "").strip() or None,
             paid.isoformat(), amount, exp.isoformat(), f.get("note", "").strip() or None)
     con = db.get_db()
@@ -861,7 +909,15 @@ def _save_payment(sid, pid=None):
                           (sid, vals[0], vals[1] or "", pid)).fetchone()
         if dup:
             flash("Blocked: this subscriber already has a payment with the same Receipt No and Book No.", "danger")
-            return False
+            return None
+    return vals
+
+
+def _save_payment(sid, pid=None):
+    vals = _read_payment(sid, pid)
+    if vals is None:
+        return False
+    con = db.get_db()
     if pid:
         con.execute("""UPDATE payments SET receipt_no=?, book_no=?, paid_date=?, amount=?,
                        expiry_date=?, note=? WHERE id=?""", vals + (pid,))
@@ -891,6 +947,21 @@ def payment_new(sid):
                            current_expiry=cur, edit=False, quotes=quotes)
 
 
+def _pending_for(pid):
+    return db.get_db().execute("SELECT id FROM change_requests WHERE payment_id=? AND status='Pending'",
+                               (pid,)).fetchone()
+
+
+def _new_request(kind, p, new=None):
+    con = db.get_db()
+    old = {k: p[k] for k in ("receipt_no", "book_no", "paid_date", "amount", "expiry_date", "note")}
+    con.execute("""INSERT INTO change_requests(created_at,user_id,username,kind,payment_id,subscriber_id,old_json,new_json)
+                   VALUES (?,?,?,?,?,?,?,?)""",
+                (now_bd().strftime("%Y-%m-%d %H:%M:%S"), g.user["id"], g.user["username"], kind, p["id"],
+                 p["subscriber_id"], json.dumps(old, default=str), json.dumps(new, default=str) if new else None))
+    con.commit()
+
+
 @app.route("/payments/<int:pid>/edit", methods=["GET", "POST"])
 @admin_required
 def payment_edit(pid):
@@ -899,25 +970,102 @@ def payment_edit(pid):
     if not p:
         abort(404)
     sid = p["subscriber_id"]
-    if request.method == "POST" and _save_payment(sid, pid):
-        flash("Payment updated.", "success")
+    manager = g.user["role"] == "manager"
+    if manager and _pending_for(pid):
+        flash("A request for this payment is already waiting for approval.", "danger")
         return redirect(url_for("subscriber_view", sid=sid))
+    if request.method == "POST":
+        if manager:                                   # a Manager only asks; Admin / Author approve
+            vals = _read_payment(sid, pid)
+            if vals is not None:
+                _new_request("edit", p, dict(zip(("receipt_no", "book_no", "paid_date", "amount", "expiry_date", "note"), vals)))
+                flash("Your edit request was sent for approval (Admin or Author). See the menu: Pending approvals.", "success")
+                return redirect(url_for("subscriber_view", sid=sid))
+        elif _save_payment(sid, pid):
+            flash("Payment updated.", "success")
+            return redirect(url_for("subscriber_view", sid=sid))
     s = con.execute("SELECT * FROM v_subscribers WHERE id=?", (sid,)).fetchone()
     return render_template("payment_form.html", s=s, p=request.form or p, quotes=[],
-                           current_expiry=_current_expiry(sid, pid), edit=True, pid=pid)
+                           current_expiry=_current_expiry(sid, pid), edit=True, pid=pid, request_mode=manager)
 
 
 @app.route("/payments/<int:pid>/delete", methods=["POST"])
 @admin_required
 def payment_delete(pid):
     con = db.get_db()
-    p = con.execute("SELECT subscriber_id FROM payments WHERE id=?", (pid,)).fetchone()
+    p = con.execute("SELECT * FROM payments WHERE id=?", (pid,)).fetchone()
     if not p:
         abort(404)
+    if g.user["role"] == "manager":
+        if _pending_for(pid):
+            flash("A request for this payment is already waiting for approval.", "danger")
+        else:
+            _new_request("delete", p)
+            flash("Your delete request was sent for approval (Admin or Author).", "success")
+        return redirect(url_for("subscriber_view", sid=p["subscriber_id"]))
     con.execute("DELETE FROM payments WHERE id=?", (pid,))
     con.commit()
     flash("Payment deleted.", "warning")
     return redirect(url_for("subscriber_view", sid=p["subscriber_id"]))
+
+
+def _pending_count():
+    try:
+        if g.get("user") is not None and g.user["role"] in ("admin", "viewer"):
+            return db.get_db().execute("SELECT COUNT(*) FROM change_requests WHERE status='Pending'").fetchone()[0]
+    except Exception:
+        pass
+    return 0
+
+
+@app.route("/pending")
+@login_required
+def pending_page():
+    """Admin and Author decide; a Manager sees only his own requests and their result."""
+    if g.user["role"] not in ("admin", "viewer", "manager"):
+        abort(403)
+    con = db.get_db()
+    own = g.user["role"] == "manager"
+    rows = con.execute(f"""SELECT r.*, s.name AS sub_name, s.jamaat AS sub_jamaat FROM change_requests r
+                           LEFT JOIN v_subscribers s ON s.id=r.subscriber_id
+                           {'WHERE r.user_id=?' if own else ''} ORDER BY (r.status='Pending') DESC, r.id DESC LIMIT 200""",
+                       (g.user["id"],) if own else ()).fetchall()
+    items = [dict(r, old=json.loads(r["old_json"] or "{}"), new=json.loads(r["new_json"] or "{}")) for r in rows]
+    return render_template("pending.html", items=items, can_decide=g.user["role"] in ("admin", "viewer"))
+
+
+@app.route("/pending/<int:rid>/decide", methods=["POST"])
+@login_required
+def pending_decide(rid):
+    if g.user["role"] not in ("admin", "viewer"):
+        abort(403)
+    con = db.get_db()
+    r = con.execute("SELECT * FROM change_requests WHERE id=?", (rid,)).fetchone()
+    if not r:
+        abort(404)
+    if r["status"] != "Pending":
+        flash("This request was already decided.", "warning")
+        return redirect(url_for("pending_page"))
+    approve = request.form.get("action") == "approve"
+    note = request.form.get("note", "").strip()[:300] or None
+    status = "Approved" if approve else "Rejected"
+    if approve:
+        p = con.execute("SELECT id FROM payments WHERE id=?", (r["payment_id"],)).fetchone()
+        if not p:
+            status, note = "Rejected", "The payment no longer exists."
+        elif r["kind"] == "delete":
+            con.execute("DELETE FROM payments WHERE id=?", (r["payment_id"],))
+        else:
+            n = json.loads(r["new_json"])
+            con.execute("""UPDATE payments SET receipt_no=?, book_no=?, paid_date=?, amount=?, expiry_date=?, note=?
+                           WHERE id=?""", (n.get("receipt_no"), n.get("book_no"), n["paid_date"], n["amount"],
+                                           n["expiry_date"], n.get("note"), r["payment_id"]))
+    con.execute("UPDATE change_requests SET status=?, decided_by=?, decided_at=?, note=? WHERE id=?",
+                (status, g.user["username"], now_bd().strftime("%Y-%m-%d %H:%M:%S"), note, rid))
+    con.commit()
+    flash(f"Request #{rid}: {status.lower()}.", "success" if status == "Approved" else "warning")
+    return redirect(url_for("pending_page"))
+
 
 
 # ------------------------------------------------------------------ reports
@@ -1780,7 +1928,7 @@ CHANGE_LABELS = {
     "users_page": "Created user", "user_password": "Reset a user's password", "user_signout": "Signed a user out",
     "user_delete": "Deleted user", "account_password": "Changed own password", "backup_run": "Ran backup",
     "feedback_page": "Sent a suggestion/problem", "feedback_reply": "Replied to a suggestion/problem",
-    "emails_send": "Started e-mail sending", "subscriber_email": "E-mailed a subscriber's status",
+    "emails_send": "Started e-mail sending", "pending_decide": "Decided a payment request", "subscriber_email": "E-mailed a subscriber's status",
 }
 
 
@@ -1844,7 +1992,7 @@ def _change_detail(ep, resp):
     if ep == "subscriber_edit":
         out = []
         if b:
-            for k in ("name", "local_id", "father_name", "address", "mobile", "email", "notes"):
+            for k in ("name", "local_id", "father_name", "address", "mobile", "mobile2", "mobile3", "email", "notes"):
                 old, new = (b[k] or ""), f.get(k, "").strip()
                 if old != new:
                     out.append(f"{k}: '{_short(old)}' → '{_short(new)}'")
@@ -1864,6 +2012,8 @@ def _change_detail(ep, resp):
     if ep == "payment_delete":
         return (f"payment {va.get('pid')}: subscriber {b['subscriber_id']}, ৳{b['amount']:g}, paid {b['paid_date']}, "
                 f"valid until {b['expiry_date']}, receipt {_short(b['receipt_no'])}") if b else f"payment {va.get('pid')}"
+    if ep == "pending_decide":
+        return f"request {va.get('rid')}: {f.get('action')}"
     if ep == "import_confirm":
         return f"kind: {va.get('kind')}"
     if ep == "users_page":
@@ -1890,7 +2040,10 @@ def log_changes(resp):
         if (request.method == "POST" and ep in CHANGE_LABELS and g.get("user") is not None
                 and resp.status_code in (301, 302, 303, 307, 308)
                 and not any(c == "danger" for c, _ in session.get("_flashes", []))):
-            log_activity(CHANGE_LABELS[ep], _change_detail(ep, resp))
+            label = CHANGE_LABELS[ep]
+            if ep in ("payment_edit", "payment_delete") and g.user["role"] == "manager":
+                label = "Requested payment " + ("edit" if ep == "payment_edit" else "delete")
+            log_activity(label, _change_detail(ep, resp))
     except Exception:
         pass
     return resp
@@ -2198,6 +2351,8 @@ def _email_job(opts, by):
         tasks = []
         if opts["send_jamaat"]:
             for j in con.execute("SELECT id, name, email FROM jamaats ORDER BY lower(name)").fetchall():
+                if j["id"] not in opts["jamaat_ids"]:
+                    continue
                 addrs, _ = mailer.split_addresses(j["email"])
                 if addrs or test:
                     tasks.append(("jamaat", j["id"], addrs))
@@ -2209,9 +2364,12 @@ def _email_job(opts, by):
                 if not addrs:
                     continue
                 ex = parse_date((s["expiry"] or "")[:10])
-                if opts["subs_filter"] == "expired" and s["status"] not in ("Expired", "No payment"):
+                if opts["subs_mode"] == "selected":
+                    if s["id"] not in opts["sub_ids"]:
+                        continue
+                elif opts["subs_filter"] == "expired" and s["status"] not in ("Expired", "No payment"):
                     continue
-                if opts["subs_filter"] == "due" and not (s["status"] in ("Expired", "No payment") or (ex and ex <= lim)):
+                elif opts["subs_filter"] == "due" and not (s["status"] in ("Expired", "No payment") or (ex and ex <= lim)):
                     continue
                 tasks.append(("sub", s["id"], addrs))
         if test:                                  # one sample of each kind, to the Admin's own mailbox
@@ -2243,9 +2401,10 @@ def _email_job(opts, by):
                 err = None
             except Exception as e:
                 err = str(e)[:300]
-            con.execute("INSERT INTO email_log(ts,kind,recipient,subject,ok,error,by_user) VALUES (?,?,?,?,?,?,?)",
+            con.execute("INSERT INTO email_log(ts,kind,recipient,subject,ok,error,by_user,subscriber_id) VALUES (?,?,?,?,?,?,?,?)",
                         (now_bd().strftime("%Y-%m-%d %H:%M:%S"), ("test-" if test else "") + kind,
-                         ", ".join(to)[:300], subj[:200], 0 if err else 1, err, by))
+                         ", ".join(to)[:300], subj[:200], 0 if err else 1, err, by,
+                         rid if kind == "sub" and not test else None))
             con.commit()
             EMAIL_JOB["done"] += 1
             if err:
@@ -2285,7 +2444,10 @@ def emails_page():
         good, bad = mailer.split_addresses(j["email"])
         rows.append(dict(id=j["id"], name=j["name"], email=", ".join(good), bad=bad, **d))
     log = con.execute("SELECT * FROM email_log ORDER BY id DESC LIMIT 40").fetchall()
-    return render_template("emails.html", rows=rows, log=log, mail_ok=mailer.configured(), job=EMAIL_JOB,
+    subs = [r for r in con.execute("SELECT id, local_id, name, jamaat, email, status, active FROM v_subscribers "
+                                   "WHERE active=1 ORDER BY lower(jamaat), lower(name), id").fetchall()
+            if mailer.split_addresses(r["email"])[0]]
+    return render_template("emails.html", rows=rows, subs=subs, log=log, mail_ok=mailer.configured(), job=EMAIL_JOB,
                            admin_mail=mailer.admin_address(),
                            n_j=sum(1 for r in rows if r["email"] and r["n"]), n_s=sum(r["mail"] for r in rows))
 
@@ -2294,7 +2456,11 @@ def emails_page():
 @admin_required
 def emails_send():
     f = request.form
+    def ids(name):
+        return {int(x) for x in f.getlist(name) if x.isdigit()}
     opts = dict(send_jamaat=bool(f.get("send_jamaat")), send_subs=bool(f.get("send_subs")),
+                jamaat_ids=ids("jamaat_ids"), sub_ids=ids("sub_ids"),
+                subs_mode="selected" if f.get("subs_mode") == "selected" else "filter",
                 jamaat_filter="expired" if f.get("jamaat_filter") == "expired" else "all",
                 subs_filter=f.get("subs_filter") if f.get("subs_filter") in ("all", "expired", "due") else "all",
                 test=bool(f.get("test")))
@@ -2302,6 +2468,10 @@ def emails_send():
         flash("E-mail is not set up yet (see the Gmail steps in the guide).", "danger")
     elif not (opts["send_jamaat"] or opts["send_subs"]):
         flash("Tick at least one: Jama'at lists or subscribers' own messages.", "danger")
+    elif opts["send_jamaat"] and not opts["jamaat_ids"] and not opts["send_subs"]:
+        flash("Tick at least one Jama'at in the table below.", "danger")
+    elif opts["send_subs"] and opts["subs_mode"] == "selected" and not opts["sub_ids"] and not opts["send_jamaat"]:
+        flash("Tick at least one subscriber in the list.", "danger")
     else:
         with _job_lock:
             if EMAIL_JOB["running"]:
@@ -2338,9 +2508,9 @@ def subscriber_email(sid):
             mailer.send_mail(addrs, subj, text, html)
         except mailer.MailError as e:
             err = str(e)[:300]
-        con.execute("INSERT INTO email_log(ts,kind,recipient,subject,ok,error,by_user) VALUES (?,?,?,?,?,?,?)",
+        con.execute("INSERT INTO email_log(ts,kind,recipient,subject,ok,error,by_user,subscriber_id) VALUES (?,?,?,?,?,?,?,?)",
                     (now_bd().strftime("%Y-%m-%d %H:%M:%S"), "subscriber", ", ".join(addrs)[:300], subj[:200],
-                     0 if err else 1, err, g.user["username"]))
+                     0 if err else 1, err, g.user["username"], sid))
         con.commit()
         flash(f"Status e-mail sent to {', '.join(addrs)}." if not err else f"Could not send: {err}",
               "success" if not err else "danger")
