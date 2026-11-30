@@ -62,10 +62,13 @@ def _vals(row):
     return list(row.values()) if hasattr(row, "values") else list(row)
 
 
-TABLES = [("jamaats", "id,name"),
+TABLES = [("jamaats", "id,name,email"),
           ("users", "id,username,password_hash,role,jamaat_id"),
           ("subscribers", "id,local_id,name,father_name,jamaat_id,address,mobile,email,by_hand,active,notes,created_at"),
-          ("payments", "id,subscriber_id,receipt_no,book_no,paid_date,amount,expiry_date,note,created_at")]
+          ("payments", "id,subscriber_id,receipt_no,book_no,paid_date,amount,expiry_date,note,created_at"),
+          ("activity_log", "id,ts,user_id,username,role,action,detail,ip"),
+          ("feedback", "id,created_at,user_id,username,jamaat,kind,subject,message,status,reply,replied_at,replied_by"),
+          ("email_log", "id,ts,kind,recipient,subject,ok,error,by_user")]
 
 
 def copy_to_sqlite(src, path):
@@ -74,7 +77,14 @@ def copy_to_sqlite(src, path):
     dst = db.connect(path)
     counts = {}
     for table, cols in TABLES:
-        rows = [_vals(r) for r in src.execute(f"SELECT {cols} FROM {table} ORDER BY id").fetchall()]
+        try:
+            rows = [_vals(r) for r in src.execute(f"SELECT {cols} FROM {table} ORDER BY id").fetchall()]
+        except Exception:                       # older database without this table/column
+            try:
+                src.rollback()
+            except Exception:
+                pass
+            rows = []
         if rows:
             dst.executemany(f"INSERT INTO {table}({cols}) VALUES ({','.join('?' * len(rows[0]))})", rows)
         counts[table] = len(rows)

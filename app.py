@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import tempfile
+import threading
 import time
 from datetime import date, datetime, timedelta, timezone
 from functools import wraps
@@ -15,8 +16,11 @@ from flask import (Flask, Response, abort, flash, g, redirect, render_template,
                    request, session, url_for)
 from werkzeug.security import check_password_hash, generate_password_hash
 
+from markupsafe import escape
+
 import db
 import gdrive_backup
+import mailer
 
 # ------------------------------------------------------------------ settings
 FEE_PER_YEAR = 250      # Taka per year = 24 issues  ->  250/24 Taka per issue
@@ -240,7 +244,7 @@ def load_user():
     if u["role"] == "viewer":                 # read-only role: block every way of changing data
         ep = request.endpoint or ""
         if ep in VIEWER_BLOCKED or (request.method not in ("GET", "HEAD", "OPTIONS")
-                                    and ep not in ("login", "logout", "account_password", "static")):
+                                    and ep not in ("login", "logout", "account_password", "static", "feedback_page")):
             abort(403)
 
 
@@ -362,12 +366,21 @@ def page_url(n):
     return url_for(request.endpoint, **args)
 
 
+def _new_feedback():
+    try:
+        if is_superadmin():
+            return db.get_db().execute("SELECT COUNT(*) FROM feedback WHERE status='New'").fetchone()[0]
+    except Exception:
+        pass
+    return 0
+
+
 @app.context_processor
 def inject():
     return dict(fy_label=fy_label, FEE=FEE_PER_YEAR, today=today().isoformat(),
                 current_fy=fy_of(today()), user=g.get("user"), is_admin=is_admin(), is_superadmin=is_superadmin(),
                 can_pay=can_pay(), can_edit=not is_viewer(), sort_url=sort_url, sort_mark=sort_mark, page_url=page_url,
-                sort_labels=SORT_LABELS, app_version=APP_VERSION)
+                sort_labels=SORT_LABELS, app_version=APP_VERSION, new_feedback=_new_feedback())
 
 
 # ------------------------------------------------------------------ misc helpers
@@ -465,12 +478,15 @@ def login():
             con.commit()
             session.clear()
             session["uid"], session["tok"] = u["id"], token
+            log_activity("Login", "", user=u)
             nxt = request.args.get("next") or url_for("dashboard")
             resp = redirect(nxt if nxt.startswith("/") else url_for("dashboard"))
             resp.set_cookie("device_id", dev, max_age=365 * 86400, httponly=True, samesite="Lax",
                             secure=bool(os.environ.get("RENDER")))
             return resp
         flash("Wrong username or password.", "danger")
+        log_activity("Failed login", "username tried: " + request.form.get("username", "").strip()[:60],
+                     user={"id": u["id"], "username": u["username"], "role": u["role"]} if u else None)
     return render_template("login.html")
 
 
@@ -480,6 +496,7 @@ def logout():
         con = db.get_db()
         con.execute("UPDATE users SET session_token=NULL WHERE id=?", (g.user["id"],))
         con.commit()
+        log_activity("Logout")
     session.clear()
     return redirect(url_for("login"))
 
@@ -743,6 +760,10 @@ def subscriber_new():
                 err = dup_message(dup)
             elif is_admin() and not d["jamaat_id"]:
                 err = "Please choose the Jama'at from the list."
+            elif not d["mobile"]:
+                err = "Mobile number is required."
+            elif not d["address"]:
+                err = "Address is required."
             elif c:
                 err = f"Local ID {d['local_id']} is already used in this Jama'at by #{c['id']} {c['name']}."
         if err:
@@ -968,8 +989,9 @@ def report_postal():
         f"SELECT * FROM v_subscribers{w} ORDER BY (jamaat IS NULL), lower(jamaat), lower(name), id",
         args).fetchall()
     if request.args.get("format") == "xlsx":
-        return xlsx_response("Postal addresses", ["Name", "Jamaat", "Postal address"],
-                             [(r["name"], r["jamaat"] or "", r["address"] or "") for r in rows], "postal_addresses")
+        return xlsx_response("Postal addresses", ["Name", "Jamaat", "Postal address", "Mobile"],
+                             [(r["name"], r["jamaat"] or "", r["address"] or "", r["mobile"] or "") for r in rows],
+                             "postal_addresses")
     pages = [rows[i:i + per] for i in range(0, len(rows), per)]
     missing = sum(1 for r in rows if not (r["address"] or "").strip())
     return render_template("report_postal.html", pages=pages, per=per, rows_per_col=per // 2, jam=jam,
@@ -980,7 +1002,7 @@ def report_postal():
 @login_required
 def report_expiry():
     """Expiry list with the amount each subscriber must pay to be active until the target 30 June."""
-    mode = request.args.get("mode", "upcoming")
+    mode = request.args.get("mode", "expired")
     t = today()
     d_from = request.args.get("from") or t.isoformat()
     d_to = request.args.get("to") or add_months(t, 2).isoformat()
@@ -1711,12 +1733,15 @@ def jamaats_page():
             flash("Type the Jama'at name.", "danger")
         elif con.execute("SELECT 1 FROM jamaats WHERE lower(name)=lower(?)", (name,)).fetchone():
             flash(f"\"{name}\" already exists.", "danger")
+        elif mailer.split_addresses(request.form.get("email", ""))[1]:
+            flash("The e-mail address is not valid: " + ", ".join(mailer.split_addresses(request.form.get("email", ""))[1]), "danger")
         else:
-            con.execute("INSERT INTO jamaats(name) VALUES (?)", (name,))
+            con.execute("INSERT INTO jamaats(name,email) VALUES (?,?)",
+                        (name, ", ".join(mailer.split_addresses(request.form.get("email", ""))[0]) or None))
             con.commit()
             flash(f"Jama'at \"{name}\" added.", "success")
         return redirect(url_for("jamaats_page"))
-    rows = con.execute("""SELECT j.id, j.name,
+    rows = con.execute("""SELECT j.id, j.name, j.email,
                                  (SELECT COUNT(*) FROM subscribers s WHERE s.jamaat_id=j.id) AS subs,
                                  (SELECT COUNT(*) FROM users u WHERE u.jamaat_id=j.id) AS users
                           FROM jamaats j ORDER BY lower(j.name)""").fetchall()
@@ -1735,12 +1760,593 @@ def jamaat_rename(jid):
         flash("The Jama'at name cannot be empty.", "danger")
     elif con.execute("SELECT 1 FROM jamaats WHERE lower(name)=lower(?) AND id<>?", (name, jid)).fetchone():
         flash(f"Another Jama'at is already named \"{name}\".", "danger")
+    elif mailer.split_addresses(request.form.get("email", ""))[1]:
+        flash("The e-mail address is not valid: " + ", ".join(mailer.split_addresses(request.form.get("email", ""))[1]), "danger")
     else:
-        con.execute("UPDATE jamaats SET name=? WHERE id=?", (name, jid))
+        mail = ", ".join(mailer.split_addresses(request.form.get("email", ""))[0]) or None
+        con.execute("UPDATE jamaats SET name=?, email=? WHERE id=?", (name, mail, jid))
         con.commit()
-        flash(f"Renamed \"{cur['name']}\" to \"{name}\". All its members and users follow automatically.", "success")
+        flash(f"Saved \"{name}\". All its members and users follow automatically.", "success")
     return redirect(url_for("jamaats_page"))
 
+
+
+# ================================================================== activity log
+ACCESS_ACTIONS = ("Login", "Failed login", "Logout")
+CHANGE_LABELS = {
+    "subscriber_new": "Added subscriber", "subscriber_edit": "Edited subscriber",
+    "payment_new": "Added payment", "payment_edit": "Edited payment", "payment_delete": "Deleted payment",
+    "import_confirm": "Imported data", "jamaats_page": "Added Jama'at", "jamaat_rename": "Updated Jama'at",
+    "users_page": "Created user", "user_password": "Reset a user's password", "user_signout": "Signed a user out",
+    "user_delete": "Deleted user", "account_password": "Changed own password", "backup_run": "Ran backup",
+    "feedback_page": "Sent a suggestion/problem", "feedback_reply": "Replied to a suggestion/problem",
+    "emails_send": "Started e-mail sending", "subscriber_email": "E-mailed a subscriber's status",
+}
+
+
+def _client_ip():
+    fwd = request.headers.get("X-Forwarded-For", "")
+    return (fwd.split(",")[0].strip() or request.remote_addr or "")[:60]
+
+
+def _write_log(con, action, detail="", uid=None, username=None, role=None, ip=""):
+    con.execute("INSERT INTO activity_log(ts,user_id,username,role,action,detail,ip) VALUES (?,?,?,?,?,?,?)",
+                (now_bd().strftime("%Y-%m-%d %H:%M:%S"), uid, username, role, action, (detail or "")[:1500], ip))
+
+
+def log_activity(action, detail="", user=None):
+    """Write one line in the activity log. It must never break the page, so every error is swallowed."""
+    try:
+        con = db.get_db()
+        u = user or g.get("user")
+        _write_log(con, action, detail, u["id"] if u else None, u["username"] if u else None,
+                   u["role"] if u else None, _client_ip())
+        con.commit()
+    except Exception:
+        try:
+            db.get_db().rollback()
+        except Exception:
+            pass
+
+
+def _short(v, n=60):
+    v = "" if v is None else str(v)
+    return v if len(v) <= n else v[:n - 1] + "…"
+
+
+@app.before_request
+def capture_before():
+    """Remember what a record looked like BEFORE the change (for the activity log)."""
+    g.before = None
+    if request.method != "POST" or g.get("user") is None:
+        return
+    ep, va = request.endpoint, request.view_args or {}
+    try:
+        con = db.get_db()
+        if ep == "subscriber_edit":
+            g.before = con.execute("""SELECT s.*, j.name AS jamaat FROM subscribers s LEFT JOIN jamaats j
+                                      ON j.id=s.jamaat_id WHERE s.id=?""", (va.get("sid"),)).fetchone()
+        elif ep in ("payment_edit", "payment_delete"):
+            g.before = con.execute("SELECT * FROM payments WHERE id=?", (va.get("pid"),)).fetchone()
+        elif ep in ("user_password", "user_signout", "user_delete"):
+            g.before = con.execute("SELECT username FROM users WHERE id=?", (va.get("uid"),)).fetchone()
+        elif ep == "jamaat_rename":
+            g.before = con.execute("SELECT name, email FROM jamaats WHERE id=?", (va.get("jid"),)).fetchone()
+    except Exception:
+        g.before = None
+
+
+def _change_detail(ep, resp):
+    f, va, b = request.form, request.view_args or {}, g.get("before")
+    if ep == "subscriber_new":
+        m = re.search(r"/subscribers/(\d+)", resp.headers.get("Location", ""))
+        return f"ID {m.group(1) if m else '?'}: {_short(f.get('name'))}, {_short(f.get('jamaat_name'))}, {_short(f.get('mobile'))}"
+    if ep == "subscriber_edit":
+        out = []
+        if b:
+            for k in ("name", "local_id", "father_name", "address", "mobile", "email", "notes"):
+                old, new = (b[k] or ""), f.get(k, "").strip()
+                if old != new:
+                    out.append(f"{k}: '{_short(old)}' → '{_short(new)}'")
+            if "jamaat_name" in f and (b["jamaat"] or "") != f.get("jamaat_name", "").strip():
+                out.append(f"jamaat: '{_short(b['jamaat'])}' → '{_short(f.get('jamaat_name'))}'")
+            for k in ("by_hand", "active"):
+                if bool(b[k]) != bool(f.get(k)):
+                    out.append(f"{k}: {int(bool(b[k]))} → {int(bool(f.get(k)))}")
+        return f"ID {va.get('sid')}: " + ("; ".join(out) or "saved without any change")
+    if ep == "payment_new":
+        return (f"subscriber ID {va.get('sid')}: ৳{f.get('amount')}, paid {f.get('paid_date')}, valid until "
+                f"{f.get('expiry_date')}, receipt {_short(f.get('receipt_no'))}")
+    if ep == "payment_edit":
+        old = f"was ৳{b['amount']:g}, valid until {b['expiry_date']}" if b else ""
+        return (f"payment {va.get('pid')}" + (f" (subscriber {b['subscriber_id']})" if b else "") +
+                f": now ৳{f.get('amount')}, paid {f.get('paid_date')}, valid until {f.get('expiry_date')}; {old}")
+    if ep == "payment_delete":
+        return (f"payment {va.get('pid')}: subscriber {b['subscriber_id']}, ৳{b['amount']:g}, paid {b['paid_date']}, "
+                f"valid until {b['expiry_date']}, receipt {_short(b['receipt_no'])}") if b else f"payment {va.get('pid')}"
+    if ep == "import_confirm":
+        return f"kind: {va.get('kind')}"
+    if ep == "users_page":
+        return f"user '{_short(f.get('username'))}', role {f.get('role')}"
+    if ep in ("user_password", "user_signout", "user_delete"):
+        return f"user '{b['username'] if b else va.get('uid')}'"
+    if ep == "jamaats_page":
+        return _short(f.get("name"))
+    if ep == "jamaat_rename" and b:
+        return f"'{_short(b['name'])}' → '{_short(f.get('name'))}'; e-mail: '{_short(b['email'])}' → '{_short(f.get('email'))}'"
+    if ep == "subscriber_email":
+        return f"subscriber ID {va.get('sid')}"
+    if ep == "feedback_page":
+        return f"{f.get('kind')}: {_short(f.get('subject'), 80)}"
+    if ep == "feedback_reply":
+        return f"feedback {va.get('fid')}: status {f.get('status')}"
+    return ""
+
+
+@app.after_request
+def log_changes(resp):
+    try:
+        ep = request.endpoint
+        if (request.method == "POST" and ep in CHANGE_LABELS and g.get("user") is not None
+                and resp.status_code in (301, 302, 303, 307, 308)
+                and not any(c == "danger" for c, _ in session.get("_flashes", []))):
+            log_activity(CHANGE_LABELS[ep], _change_detail(ep, resp))
+    except Exception:
+        pass
+    return resp
+
+
+def _log_range():
+    """(first day shown on screen) = 3 months back."""
+    return add_months(today(), -3).isoformat()
+
+
+@app.route("/activity")
+@superadmin_required
+def activity_page():
+    con = db.get_db()
+    cutoff = _log_range()
+    f_user = request.args.get("user", "").strip()
+    kind = request.args.get("kind", "all")
+    d_from = request.args.get("from", "").strip()
+    d_to = request.args.get("to", "").strip()
+    if not parse_date(d_from) or d_from < cutoff:
+        d_from = cutoff
+    if not parse_date(d_to):
+        d_to = ""
+    # --- user-wise summary (last 3 months)
+    summ = {r["username"]: r for r in con.execute(
+        """SELECT username,
+                  SUM(CASE WHEN action='Login' THEN 1 ELSE 0 END) AS logins,
+                  SUM(CASE WHEN action='Failed login' THEN 1 ELSE 0 END) AS fails,
+                  SUM(CASE WHEN action NOT IN ('Login','Failed login','Logout') THEN 1 ELSE 0 END) AS changes,
+                  MAX(CASE WHEN action='Login' THEN ts END) AS last_login,
+                  MAX(CASE WHEN action NOT IN ('Login','Failed login','Logout') THEN ts END) AS last_change
+           FROM activity_log WHERE ts >= ? GROUP BY username""", (cutoff,)).fetchall()}
+    users = con.execute("""SELECT u.id, u.username, u.role, u.session_token, u.last_seen, j.name AS jamaat
+                           FROM users u LEFT JOIN jamaats j ON j.id=u.jamaat_id
+                           ORDER BY u.role, lower(u.username)""").fetchall()
+    rows = []
+    for u in users:
+        s = summ.get(u["username"])
+        ago = _seen_ago(u["last_seen"])
+        rows.append(dict(username=u["username"], role=u["role"], jamaat=u["jamaat"],
+                         online=bool(u["session_token"] and ago is not None and ago <= IDLE_MINUTES),
+                         last_seen=u["last_seen"], logins=int(s["logins"]) if s else 0,
+                         fails=int(s["fails"]) if s else 0, changes=int(s["changes"]) if s else 0,
+                         last_login=s["last_login"] if s else None, last_change=s["last_change"] if s else None))
+    # --- detailed list
+    w, a = ["ts >= ?"], [d_from]
+    if d_to:
+        w.append("ts <= ?")
+        a.append(d_to + " 23:59:59")
+    if f_user:
+        w.append("username = ?")
+        a.append(f_user)
+    if kind == "access":
+        w.append("action IN ('Login','Failed login','Logout')")
+    elif kind == "change":
+        w.append("action NOT IN ('Login','Failed login','Logout')")
+    where = " WHERE " + " AND ".join(w)
+    total = con.execute(f"SELECT COUNT(*) FROM activity_log{where}", a).fetchone()[0]
+    page = max(1, int(request.args.get("page", 1) or 1)) if str(request.args.get("page", "1")).isdigit() else 1
+    per = 100
+    log = con.execute(f"SELECT * FROM activity_log{where} ORDER BY id DESC LIMIT {per} OFFSET {(page - 1) * per}",
+                      a).fetchall()
+    older = con.execute("SELECT COUNT(*) FROM activity_log WHERE ts < ?", (cutoff,)).fetchone()[0]
+    all_total = con.execute("SELECT COUNT(*) FROM activity_log").fetchone()[0]
+    return render_template("activity.html", rows=rows, log=log, total=total, page=page, pages=max(1, math.ceil(total / per)),
+                           f_user=f_user, kind=kind, d_from=d_from, d_to=d_to, qs={'from': d_from, 'to': d_to}, cutoff=cutoff, older=older,
+                           all_total=all_total, usernames=[u["username"] for u in users], idle=IDLE_MINUTES)
+
+
+@app.route("/activity/download")
+@superadmin_required
+def activity_download():
+    """Every log line ever written (optionally between two dates) as an Excel file."""
+    d_from, d_to = request.args.get("from", ""), request.args.get("to", "")
+    w, a = [], []
+    if parse_date(d_from):
+        w.append("ts >= ?")
+        a.append(d_from)
+    if parse_date(d_to):
+        w.append("ts <= ?")
+        a.append(d_to + " 23:59:59")
+    where = (" WHERE " + " AND ".join(w)) if w else ""
+    rows = db.get_db().execute(
+        f"SELECT ts, username, role, action, detail, ip FROM activity_log{where} ORDER BY id", a).fetchall()
+    log_activity("Downloaded activity log", f"{len(rows)} lines")
+    return xlsx_response("Activity log", ["Date & time (BD)", "User", "Role", "Action", "Details", "IP address"],
+                         [list(r) for r in rows], f"activity_log_{today().isoformat()}")
+
+
+# ================================================================== suggestions & problems
+FEEDBACK_KINDS = ("Suggestion", "Problem", "Question")
+FEEDBACK_STATUS = ("New", "Seen", "In progress", "Resolved")
+
+
+def _bg_mail(kind, to, subject, text, html=None, by="", attachments=None):
+    """Send one e-mail in the background and note the result in the e-mail log (never raises)."""
+    def run():
+        con = None
+        err = None
+        try:
+            mailer.send_mail(to, subject, text, html, attachments=attachments)
+        except Exception as e:
+            err = str(e)[:300]
+        try:
+            con = db.connect()
+            con.execute("INSERT INTO email_log(ts,kind,recipient,subject,ok,error,by_user) VALUES (?,?,?,?,?,?,?)",
+                        (now_bd().strftime("%Y-%m-%d %H:%M:%S"), kind, ", ".join([to] if isinstance(to, str) else to)[:300],
+                         subject[:200], 0 if err else 1, err, by))
+            con.commit()
+        except Exception:
+            pass
+        finally:
+            if con is not None:
+                try:
+                    con.close()
+                except Exception:
+                    pass
+    threading.Thread(target=run, daemon=True).start()
+
+
+@app.route("/feedback", methods=["GET", "POST"])
+@login_required
+def feedback_page():
+    con = db.get_db()
+    if request.method == "POST":
+        kind = request.form.get("kind", "")
+        subject = " ".join(request.form.get("subject", "").split())[:150]
+        message = request.form.get("message", "").strip()[:4000]
+        if kind not in FEEDBACK_KINDS or not subject or not message:
+            flash("Choose the type, and write a subject and your message.", "danger")
+            return redirect(url_for("feedback_page"))
+        con.execute("""INSERT INTO feedback(created_at,user_id,username,jamaat,kind,subject,message,status)
+                       VALUES (?,?,?,?,?,?,?,'New')""",
+                    (now_bd().strftime("%Y-%m-%d %H:%M:%S"), g.user["id"], g.user["username"],
+                     g.user["jamaat"] or "Central office", kind, subject, message))
+        con.commit()
+        link = request.host_url.rstrip("/") + url_for("feedback_page")
+        body = (f"New {kind.lower()} from {g.user['username']} ({g.user['jamaat'] or 'Central office'}, "
+                f"{g.user['role']}) — {now_bd():%d-%m-%Y %H:%M}\n\nSubject: {subject}\n\n{message}\n\n"
+                f"Read and answer it here (Admin login): {link}\n")
+        _bg_mail("feedback", mailer.admin_address(), f"[The Ahmadi site] {kind}: {subject}", body,
+                 by=g.user["username"])
+        flash("Thank you. Your message was sent to the Admin. The answer will appear on this page.", "success")
+        return redirect(url_for("feedback_page"))
+    st = request.args.get("status", "")
+    if is_superadmin():
+        w, a = [], []
+        if st in FEEDBACK_STATUS:
+            w.append("status=?")
+            a.append(st)
+        items = con.execute("SELECT * FROM feedback" + ((" WHERE " + " AND ".join(w)) if w else "") +
+                            " ORDER BY id DESC LIMIT 300", a).fetchall()
+    else:
+        items = con.execute("SELECT * FROM feedback WHERE user_id=? ORDER BY id DESC LIMIT 100",
+                            (g.user["id"],)).fetchall()
+    return render_template("feedback.html", items=items, kinds=FEEDBACK_KINDS, statuses=FEEDBACK_STATUS, st=st,
+                           mail_ok=mailer.configured())
+
+
+@app.route("/feedback/<int:fid>/reply", methods=["POST"])
+@superadmin_required
+def feedback_reply(fid):
+    con = db.get_db()
+    status = request.form.get("status", "Seen")
+    reply = request.form.get("reply", "").strip()[:4000]
+    if status not in FEEDBACK_STATUS or not con.execute("SELECT 1 FROM feedback WHERE id=?", (fid,)).fetchone():
+        abort(400)
+    if reply:
+        con.execute("UPDATE feedback SET status=?, reply=?, replied_at=?, replied_by=? WHERE id=?",
+                    (status, reply, now_bd().strftime("%Y-%m-%d %H:%M:%S"), g.user["username"], fid))
+    else:
+        con.execute("UPDATE feedback SET status=? WHERE id=?", (status, fid))
+    con.commit()
+    flash("Saved.", "success")
+    return redirect(url_for("feedback_page", status=request.form.get("back_status", "")))
+
+
+# ================================================================== e-mail: validity & payment status
+EMAIL_SIGNOFF = "The Ahmadi — Ahmadiyya Muslim Jama'at Bangladesh"
+
+
+def _status_words(r):
+    exp = (r["expiry"] or "")[:10]
+    if not r["active"]:
+        return "Inactive"
+    if not exp:
+        return "No payment recorded"
+    return (f"Valid until {dmy(exp)}" if r["status"] == "Valid" else f"Expired on {dmy(exp)}")
+
+
+def _renew_amount(r):
+    """Money needed to be valid up to the end of the running financial year (blank when already valid)."""
+    if r["status"] not in ("Expired", "No payment"):
+        return ""
+    for o in pay_options(r["expiry"]):
+        if o["key"] in ("B", "C"):
+            return o["amount"]
+    return ""
+
+
+def subscriber_mail(con, sid):
+    r = con.execute("SELECT * FROM v_subscribers WHERE id=?", (sid,)).fetchone()
+    pays = con.execute("SELECT paid_date, amount, expiry_date FROM payments WHERE subscriber_id=? "
+                       "ORDER BY paid_date DESC, id DESC LIMIT 5", (sid,)).fetchall()
+    opts = pay_options(r["expiry"])
+    lines = [f"Assalamu Alaikum {r['name']},", "",
+             "Your subscription status for the fortnightly magazine \"The Ahmadi\":", "",
+             f"  Subscriber ID : {r['id']}" + (f"   (Local ID {r['local_id']})" if r["local_id"] else ""),
+             f"  Jama'at       : {r['jamaat'] or '-'}",
+             f"  Status        : {_status_words(r)}",
+             f"  Total paid    : Tk {r['total_paid']:,.0f} in {r['payment_count']} payment(s)"]
+    if pays:
+        lines += ["", "Recent payments:"]
+        lines += [f"  {dmy(p['paid_date'])}   Tk {p['amount']:,.0f}   valid until {dmy(p['expiry_date'])}" for p in pays]
+    pay_lines = []
+    if r["active"] and r["status"] in ("Expired", "No payment", "Valid"):
+        for o in opts:
+            if o["key"] in ("B", "D"):
+                pay_lines.append(f"  Tk {o['amount']:,.0f}  →  valid until {dmy(o['until'])}")
+        if r["status"] in ("Expired", "No payment"):
+            pay_lines.insert(0, f"  Tk {FEE_PER_YEAR}  →  one year ({ISSUES_PER_YEAR} issues)")
+    if pay_lines:
+        lines += ["", "To renew, you may pay:" if r["status"] != "Valid" else "To extend your subscription:"] + pay_lines
+        lines += ["", "Please pay through your local Jama'at office."]
+    lines += ["", "Jazakumullah Khairan.", EMAIL_SIGNOFF]
+    text = "\n".join(lines)
+    e = escape
+    ph = "".join(f"<tr><td>{e(dmy(p['paid_date']))}</td><td style='text-align:right'>Tk {p['amount']:,.0f}</td>"
+                 f"<td>{e(dmy(p['expiry_date']))}</td></tr>" for p in pays)
+    colour = "#14532d" if r["status"] == "Valid" else "#b3261e"
+    html = (f"<div style='font-family:Arial,sans-serif;font-size:15px;color:#222'><p>Assalamu Alaikum <b>{e(r['name'])}</b>,</p>"
+            f"<p>Your subscription status for the fortnightly magazine <b>The Ahmadi</b>:</p>"
+            f"<table cellpadding='5' style='border-collapse:collapse'><tr><td>Subscriber ID</td><td><b>{r['id']}</b>"
+            f"{(' (Local ID ' + e(r['local_id']) + ')') if r['local_id'] else ''}</td></tr>"
+            f"<tr><td>Jama'at</td><td>{e(r['jamaat'] or '-')}</td></tr>"
+            f"<tr><td>Status</td><td><b style='color:{colour}'>{e(_status_words(r))}</b></td></tr>"
+            f"<tr><td>Total paid</td><td>Tk {r['total_paid']:,.0f} in {r['payment_count']} payment(s)</td></tr></table>"
+            + (f"<p><b>Recent payments</b></p><table cellpadding='4' border='1' style='border-collapse:collapse'>"
+               f"<tr><th>Paid on</th><th>Amount</th><th>Valid until</th></tr>{ph}</table>" if pays else "")
+            + (("<p><b>To renew / extend you may pay</b></p><ul>" + "".join(f"<li>{e(x.strip())}</li>" for x in pay_lines) + "</ul>"
+                "<p>Please pay through your local Jama'at office.</p>") if pay_lines else "")
+            + f"<p>Jazakumullah Khairan.<br>{e(EMAIL_SIGNOFF)}</p></div>")
+    return f"The Ahmadi — your subscription status (ID {r['id']})", text, html, r
+
+
+def jamaat_mail(con, jid, only_expired=False):
+    """(subject, text, html, xlsx_bytes, count) for one Jama'at, or None when nothing to send."""
+    j = con.execute("SELECT name FROM jamaats WHERE id=?", (jid,)).fetchone()
+    subs = con.execute("SELECT * FROM v_subscribers WHERE jamaat_id=? ORDER BY "
+                       "CASE WHEN local_id IS NULL OR local_id='' THEN 1 ELSE 0 END, lower(name), id", (jid,)).fetchall()
+    if only_expired:
+        subs = [s for s in subs if s["status"] in ("Expired", "No payment") and s["active"]]
+    if not subs:
+        return None
+    nvalid = sum(1 for s in subs if s["status"] == "Valid")
+    nexp = sum(1 for s in subs if s["status"] == "Expired")
+    head = ["ID", "Local ID", "Name", "Mobile", "Status", "Valid until", "Total paid (Tk)", "To pay to renew (Tk)"]
+    data = [[s["id"], s["local_id"] or "", s["name"], s["mobile"] or "", s["status"],
+             dmy((s["expiry"] or "")[:10]) if s["expiry"] else "", s["total_paid"], _renew_amount(s)] for s in subs]
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Subscribers"
+    ws.append(head)
+    for c in ws[1]:
+        c.font = Font(bold=True)
+    for r in data:
+        ws.append(r)
+    buf = io.BytesIO()
+    wb.save(buf)
+    kind = "expired subscribers" if only_expired else "subscribers"
+    subject = f"The Ahmadi — {j['name']} Jama'at: {kind} and payment status ({today():%d-%m-%Y})"
+    text = (f"Assalamu Alaikum,\n\nHere is the subscription and payment status of the {kind} of {j['name']} Jama'at "
+            f"({len(subs)} listed: {nvalid} valid, {nexp} expired). The same list is attached as an Excel file.\n\n"
+            + "\n".join(f"{r[0]:>6}  {r[2][:28]:<28} {r[4]:<11} {r[5]:<11} paid {r[6]:,.0f}"
+                        + (f"  renew {r[7]:,.0f}" if r[7] != "" else "") for r in data)
+            + f"\n\nJazakumullah Khairan.\n{EMAIL_SIGNOFF}")
+    e = escape
+    body = "".join(
+        f"<tr><td>{r[0]}</td><td>{e(r[1])}</td><td>{e(r[2])}</td><td>{e(r[3])}</td>"
+        f"<td style='color:{'#14532d' if r[4] == 'Valid' else '#b3261e'}'>{e(r[4])}</td><td>{e(r[5])}</td>"
+        f"<td style='text-align:right'>{r[6]:,.0f}</td><td style='text-align:right'>{(f'{r[7]:,.0f}' if r[7] != '' else '')}</td></tr>"
+        for r in data)
+    html = (f"<div style='font-family:Arial,sans-serif;font-size:14px;color:#222'><p>Assalamu Alaikum,</p>"
+            f"<p>Subscription and payment status of the {e(kind)} of <b>{e(j['name'])}</b> Jama'at — {len(subs)} listed "
+            f"({nvalid} valid, {nexp} expired). The same list is attached as Excel.</p>"
+            f"<table cellpadding='4' border='1' style='border-collapse:collapse;font-size:13px'><tr>"
+            + "".join(f"<th>{e(h)}</th>" for h in head) + f"</tr>{body}</table>"
+            f"<p>Jazakumullah Khairan.<br>{e(EMAIL_SIGNOFF)}</p></div>")
+    return subject, text, html, buf.getvalue(), len(subs)
+
+
+EMAIL_JOB = {"running": False, "total": 0, "done": 0, "ok": 0, "failed": 0, "errors": [], "started": "",
+             "finished": "", "label": ""}
+_job_lock = threading.Lock()
+
+
+def _email_job(opts, by):
+    """Runs in a background thread: builds and sends every message, one by one."""
+    con = db.connect()
+    admin = mailer.admin_address()
+    test = opts["test"]
+    try:
+        tasks = []
+        if opts["send_jamaat"]:
+            for j in con.execute("SELECT id, name, email FROM jamaats ORDER BY lower(name)").fetchall():
+                addrs, _ = mailer.split_addresses(j["email"])
+                if addrs or test:
+                    tasks.append(("jamaat", j["id"], addrs))
+        if opts["send_subs"]:
+            lim = add_months(today(), 0) + timedelta(days=60)
+            for s in con.execute("SELECT id, email, status, expiry FROM v_subscribers WHERE active=1 "
+                                 "ORDER BY id").fetchall():
+                addrs, _ = mailer.split_addresses(s["email"])
+                if not addrs:
+                    continue
+                ex = parse_date((s["expiry"] or "")[:10])
+                if opts["subs_filter"] == "expired" and s["status"] not in ("Expired", "No payment"):
+                    continue
+                if opts["subs_filter"] == "due" and not (s["status"] in ("Expired", "No payment") or (ex and ex <= lim)):
+                    continue
+                tasks.append(("sub", s["id"], addrs))
+        if test:                                  # one sample of each kind, to the Admin's own mailbox
+            seen, short = set(), []
+            for t in tasks:
+                if t[0] not in seen:
+                    seen.add(t[0])
+                    short.append(t)
+            tasks = short
+        EMAIL_JOB.update(total=len(tasks))
+        for kind, rid, addrs in tasks:
+            to = [admin] if test else addrs
+            subj = kind
+            try:
+                if kind == "jamaat":
+                    m = jamaat_mail(con, rid, opts["jamaat_filter"] == "expired")
+                    if m is None:
+                        EMAIL_JOB["total"] -= 1
+                        continue
+                    subj, text, html, xl, _n = m
+                    att = [(f"subscribers_{today():%Y-%m-%d}.xlsx", xl,
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")]
+                else:
+                    subj, text, html, _r = subscriber_mail(con, rid)
+                    att = None
+                if test:
+                    subj = "[TEST] " + subj
+                mailer.send_mail(to, subj, text, html, attachments=att)
+                err = None
+            except Exception as e:
+                err = str(e)[:300]
+            con.execute("INSERT INTO email_log(ts,kind,recipient,subject,ok,error,by_user) VALUES (?,?,?,?,?,?,?)",
+                        (now_bd().strftime("%Y-%m-%d %H:%M:%S"), ("test-" if test else "") + kind,
+                         ", ".join(to)[:300], subj[:200], 0 if err else 1, err, by))
+            con.commit()
+            EMAIL_JOB["done"] += 1
+            if err:
+                EMAIL_JOB["failed"] += 1
+                if len(EMAIL_JOB["errors"]) < 15:
+                    EMAIL_JOB["errors"].append(f"{', '.join(to)[:60]}: {err}")
+            else:
+                EMAIL_JOB["ok"] += 1
+            time.sleep(0.4)                          # gentle on Gmail's sending speed limit
+        _write_log(con, "E-mails finished", f"{EMAIL_JOB['ok']} sent, {EMAIL_JOB['failed']} failed"
+                   + (" (test)" if test else ""), None, by, "system", "")
+        con.commit()
+    except Exception as e:
+        EMAIL_JOB["errors"].append(f"Stopped: {e}")
+    finally:
+        EMAIL_JOB.update(running=False, finished=now_bd().strftime("%H:%M:%S"))
+        try:
+            con.close()
+        except Exception:
+            pass
+
+
+@app.route("/emails")
+@admin_required
+def emails_page():
+    con = db.get_db()
+    stats = {}
+    for r in con.execute("SELECT jamaat_id, email, status, active FROM v_subscribers").fetchall():
+        d = stats.setdefault(r["jamaat_id"], dict(n=0, mail=0, valid=0, expired=0))
+        d["n"] += 1
+        d["mail"] += 1 if mailer.split_addresses(r["email"])[0] and r["active"] else 0
+        d["valid"] += 1 if r["status"] == "Valid" else 0
+        d["expired"] += 1 if r["status"] == "Expired" else 0
+    rows = []
+    for j in con.execute("SELECT id, name, email FROM jamaats ORDER BY lower(name)").fetchall():
+        d = stats.get(j["id"], dict(n=0, mail=0, valid=0, expired=0))
+        good, bad = mailer.split_addresses(j["email"])
+        rows.append(dict(id=j["id"], name=j["name"], email=", ".join(good), bad=bad, **d))
+    log = con.execute("SELECT * FROM email_log ORDER BY id DESC LIMIT 40").fetchall()
+    return render_template("emails.html", rows=rows, log=log, mail_ok=mailer.configured(), job=EMAIL_JOB,
+                           admin_mail=mailer.admin_address(),
+                           n_j=sum(1 for r in rows if r["email"] and r["n"]), n_s=sum(r["mail"] for r in rows))
+
+
+@app.route("/emails/send", methods=["POST"])
+@admin_required
+def emails_send():
+    f = request.form
+    opts = dict(send_jamaat=bool(f.get("send_jamaat")), send_subs=bool(f.get("send_subs")),
+                jamaat_filter="expired" if f.get("jamaat_filter") == "expired" else "all",
+                subs_filter=f.get("subs_filter") if f.get("subs_filter") in ("all", "expired", "due") else "all",
+                test=bool(f.get("test")))
+    if not mailer.configured():
+        flash("E-mail is not set up yet (see the Gmail steps in the guide).", "danger")
+    elif not (opts["send_jamaat"] or opts["send_subs"]):
+        flash("Tick at least one: Jama'at lists or subscribers' own messages.", "danger")
+    else:
+        with _job_lock:
+            if EMAIL_JOB["running"]:
+                flash("Sending is already running. Please wait until it finishes.", "warning")
+                return redirect(url_for("emails_page"))
+            EMAIL_JOB.update(running=True, total=0, done=0, ok=0, failed=0, errors=[],
+                             started=now_bd().strftime("%H:%M:%S"), finished="",
+                             label="TEST to " + mailer.admin_address() if opts["test"] else "real sending")
+        threading.Thread(target=_email_job, args=(opts, g.user["username"]), daemon=True).start()
+        flash("Sending started. You can watch the progress below.", "success")
+    return redirect(url_for("emails_page"))
+
+
+@app.route("/emails/status")
+@admin_required
+def emails_status():
+    return Response(json.dumps(EMAIL_JOB), mimetype="application/json")
+
+
+@app.route("/subscribers/<int:sid>/email", methods=["POST"])
+@login_required
+def subscriber_email(sid):
+    s = load_sub(sid)                                # also checks that this user may see the subscriber
+    addrs, _ = mailer.split_addresses(s["email"])
+    if not addrs:
+        flash("This subscriber has no valid e-mail address. Add it with Edit.", "danger")
+    elif not mailer.configured():
+        flash("E-mail is not set up yet.", "danger")
+    else:
+        con = db.get_db()
+        subj, text, html, _r = subscriber_mail(con, sid)
+        err = None
+        try:
+            mailer.send_mail(addrs, subj, text, html)
+        except mailer.MailError as e:
+            err = str(e)[:300]
+        con.execute("INSERT INTO email_log(ts,kind,recipient,subject,ok,error,by_user) VALUES (?,?,?,?,?,?,?)",
+                    (now_bd().strftime("%Y-%m-%d %H:%M:%S"), "subscriber", ", ".join(addrs)[:300], subj[:200],
+                     0 if err else 1, err, g.user["username"]))
+        con.commit()
+        flash(f"Status e-mail sent to {', '.join(addrs)}." if not err else f"Could not send: {err}",
+              "success" if not err else "danger")
+        if err:
+            return redirect(url_for("subscriber_view", sid=sid))
+    return redirect(url_for("subscriber_view", sid=sid))
 
 
 # ---------------------------------------------------------------- backup (Google Drive + download)
@@ -1793,13 +2399,17 @@ def cli_migrate(sqlite_file, force):
     if dst.execute("SELECT COUNT(*) AS n FROM subscribers").fetchone()["n"] and not force:
         raise click.ClickException("PostgreSQL already has subscribers. Use --force to wipe and copy again.")
     if force:
-        for t in ("payments", "subscribers", "users", "jamaats"):
+        for t in ("email_log", "feedback", "activity_log", "payments", "subscribers", "users", "jamaats"):
             dst.execute(f"DELETE FROM {t}")
-    plan = [("jamaats", "id,name"),
-            ("users", "id,username,password_hash,role,jamaat_id"),
-            ("subscribers", "id,local_id,name,father_name,jamaat_id,address,mobile,email,by_hand,active,notes,created_at"),
-            ("payments", "id,subscriber_id,receipt_no,book_no,paid_date,amount,expiry_date,note,created_at")]
-    for table, cols in plan:
+    for table, cols in gdrive_backup.TABLES:
+        try:                                         # older files may lack newer tables / columns
+            have = {r[1] for r in src.execute(f"PRAGMA table_info({table})").fetchall()}
+        except Exception:
+            have = set()
+        cols = ",".join(c for c in cols.split(",") if c in have)
+        if not cols:
+            click.echo(f"{table}: not in the old file, skipped")
+            continue
         data = [tuple(r) for r in src.execute(f"SELECT {cols} FROM {table} ORDER BY id")]
         if data:
             dst.executemany(f"INSERT INTO {table}({cols}) VALUES ({','.join('?' * len(data[0]))})", data)
