@@ -129,6 +129,67 @@ def renewal_quote(expiry, extra_years=0):
             "until": date(fy + 1 + extra_years, 6, 30)}
 
 
+
+def fy_end_of(d):
+    return date(fy_of(d) + 1, 6, 30)
+
+
+def issues_between(start, end):
+    """Issues needed to cover start..end (both days included). Each financial year is worth exactly 24 issues."""
+    total, d = 0.0, start
+    while d <= end:
+        y = fy_of(d)
+        fs, fe = date(y, 7, 1), date(y + 1, 6, 30)
+        seg_end = min(end, fe)
+        total += ((seg_end - d).days + 1) * ISSUES_PER_YEAR / ((fe - fs).days + 1)
+        d = seg_end + timedelta(days=1)
+    return max(0, math.ceil(round(total, 6)))
+
+
+def amount_for(issues):
+    return math.ceil(round(issues * FEE_PER_YEAR / ISSUES_PER_YEAR / ROUND_TO, 6)) * ROUND_TO
+
+
+def pay_options(expiry, restart=False):
+    """The amounts a subscriber can pay, counted from the day after the current valid-until date.
+    A  from the valid date up to today (only when already expired)
+    B  up to the last day of the running financial year (30 June)
+    C  only the yearly fee (24 issues)
+    D  up to the last day of the NEXT financial year
+    E  (payment form only) restart from today up to the running 30 June, for an expired subscriber."""
+    t = today()
+    exp = parse_date((expiry or "")[:10])
+    start = exp + timedelta(days=1) if exp else t
+    opts = []
+
+    def add(key, label, frm, until, amount=None, issues=None):
+        if issues is None:
+            issues = issues_between(frm, until)
+        if amount is None:
+            amount = amount_for(issues)
+        for o in opts:                                    # the same amount and date: one line is enough
+            if o["amount"] == amount and o["until"] == until:
+                o["same"].append(label)
+                return
+        opts.append({"key": key, "label": label, "from": frm, "until": until, "amount": amount,
+                     "issues": issues, "same": []})
+
+    cur_end = fy_end_of(t)
+    if exp and exp < t:
+        add("A", "From the valid date up to today", start, t)
+    if start <= cur_end:
+        add("B", "To the last date of the running financial year", start, cur_end)
+    add("C", f"Pay only \u09f3{FEE_PER_YEAR} (1 year, {ISSUES_PER_YEAR} issues)", start,
+        add_months(start, 12) - timedelta(days=1), FEE_PER_YEAR, ISSUES_PER_YEAR)
+    nxt = date(cur_end.year + 1, 6, 30) if start <= cur_end else fy_end_of(start)
+    add("D", "To the last date of the next financial year", start, nxt)
+    if restart and exp and exp < t:
+        q = renewal_quote(expiry, 0)
+        add("E", "Restart from today to the running financial year end", q["first"], q["until"],
+            q["amount"], q["issues"])
+    return opts
+
+
 # ------------------------------------------------------------------ users / permissions
 def now_bd():
     return datetime.now(timezone(timedelta(hours=6))).replace(tzinfo=None)
@@ -564,6 +625,7 @@ def dashboard():
 @login_required
 def subscribers():
     q = request.args.get("q", "").strip()
+    sid = request.args.get("sid", "").strip()
     jam = jam_filter_value()
     status = request.args.get("status", "")
     sort, d = get_sort("id")
@@ -573,6 +635,12 @@ def subscribers():
         page = 1
     where, args = [], []
     scope(where, args)
+    if sid:                                              # exact subscriber ID only
+        if sid.isdigit():
+            where.append("id=?")
+            args.append(int(sid))
+        else:
+            where.append("1=0")
     if q:
         where.append("(name LIKE ? OR father_name LIKE ? OR mobile LIKE ? OR address LIKE ? "
                      "OR local_id LIKE ? OR CAST(id AS TEXT)=?)")
@@ -593,7 +661,7 @@ def subscribers():
                        args + [PER_PAGE, (page - 1) * PER_PAGE]).fetchall()
     pages = max(1, -(-total // PER_PAGE))
     return render_template("subscribers.html", rows=rows, total=total, page=page, pages=pages,
-                           q=q, jam=jam, status=status, sort=sort, dir=d, jamaats=jamaat_list())
+                           q=q, sid=sid, jam=jam, status=status, sort=sort, dir=d, jamaats=jamaat_list())
 
 
 def _sub_form_data(existing=None):
@@ -738,7 +806,10 @@ def subscriber_view(sid):
     by_fy = {}
     for p in pays:
         by_fy.setdefault(fy_of(p["paid_date"]), []).append(p)
-    return render_template("subscriber_view.html", s=s, by_fy=dict(sorted(by_fy.items(), reverse=True)))
+    exp = parse_date((s["expiry"] or "")[:10])
+    overdue = (today() - exp).days if exp and exp < today() else 0
+    return render_template("subscriber_view.html", s=s, by_fy=dict(sorted(by_fy.items(), reverse=True)),
+                           due=pay_options(s["expiry"]), overdue=overdue)
 
 
 # ------------------------------------------------------------------ payments
@@ -790,13 +861,13 @@ def payment_new(sid):
         flash("Payment recorded.", "success")
         return redirect(url_for("subscriber_view", sid=sid))
     cur = _current_expiry(sid)
-    quotes = []
-    for extra in (0, 1):                      # top-up to the 30 June, and the same plus one more full year
-        q = renewal_quote(cur, extra)
-        quotes.append({"amount": q["amount"], "issues": q["issues"], "until": q["until"].isoformat(),
-                       "until_dmy": q["until"].strftime("%d-%m-%Y"), "extra": extra})
-    return render_template("payment_form.html", s=s, p=request.form or {"paid_date": today().isoformat(),
-                           "amount": FEE_PER_YEAR}, current_expiry=cur, edit=False, quotes=quotes)
+    quotes = [{"key": o["key"], "label": o["label"], "amount": o["amount"], "issues": o["issues"],
+               "from_dmy": o["from"].strftime("%d-%m-%Y"), "until": o["until"].isoformat(),
+               "until_dmy": o["until"].strftime("%d-%m-%Y")} for o in pay_options(cur, restart=True)]
+    dq = renewal_quote(cur, 0)                # default: pay up to the 30 June of the running financial year
+    default = {"paid_date": today().isoformat(), "amount": dq["amount"], "expiry_date": dq["until"].isoformat()}
+    return render_template("payment_form.html", s=s, p=request.form or default,
+                           current_expiry=cur, edit=False, quotes=quotes)
 
 
 @app.route("/payments/<int:pid>/edit", methods=["GET", "POST"])
@@ -919,7 +990,18 @@ def report_expiry():
     sort, d = get_sort("expiry")
     where, args = [], []
     scope(where, args)
-    if mode == "expired":
+    sid = request.args.get("sid", "").strip()
+    q = request.args.get("q", "").strip()
+    if sid or q:                                  # searching: look at every subscriber, not only the date window
+        if sid:
+            where.append("id=?" if sid.isdigit() else "1=0")
+            if sid.isdigit():
+                args.append(int(sid))
+        if q:
+            where.append("(name LIKE ? OR father_name LIKE ? OR mobile LIKE ? OR address LIKE ? OR local_id LIKE ? "
+                         "OR jamaat LIKE ?)")
+            args += [f"%{q}%"] * 6
+    elif mode == "expired":
         where.append("status='Expired'")
     else:
         where.append("status='Valid' AND expiry BETWEEN ? AND ?")
@@ -928,7 +1010,7 @@ def report_expiry():
         where.append("jamaat_id=?")
         args.append(jam)
     found = db.get_db().execute(
-        f"SELECT * FROM v_subscribers WHERE {' AND '.join(where)}{order_sql(sort, d)}", args).fetchall()
+        f"SELECT * FROM v_subscribers WHERE {' AND '.join(where) or '1=1'}{order_sql(sort, d)}", args).fetchall()
     rows = []
     for r in found:
         x = dict(r)
@@ -944,7 +1026,7 @@ def report_expiry():
                                dmy(r["expiry"]), r["issues"], r["amt"], dmy(r["until"])) for r in rows],
                              "expiry_report")
     return render_template("report_expiry.html", rows=rows, mode=mode, d_from=d_from, d_to=d_to, jam=jam,
-                           jamaats=jamaat_list(), sort=sort, dir=d, pay_to=pay_to,
+                           jamaats=jamaat_list(), sort=sort, dir=d, pay_to=pay_to, sid=sid, q=q,
                            total_amt=total_amt, total_issues=total_issues)
 
 
@@ -976,6 +1058,27 @@ def report_yearly():
         f"""SELECT p.*, s.name, s.local_id, COALESCE(j.name,'') jamaat FROM payments p
             JOIN subscribers s ON s.id=p.subscriber_id LEFT JOIN jamaats j ON j.id=s.jamaat_id
             WHERE p.paid_date BETWEEN ? AND ?{sc} ORDER BY p.paid_date, p.id""", [a, b] + sa).fetchall()
+    pf, pt = parse_date(request.args.get("pf", "")), parse_date(request.args.get("pt", ""))
+    found = None
+    if pf or pt:
+        cond, ca = "", []
+        if pf:
+            cond += " AND p.paid_date >= ?"
+            ca.append(pf.isoformat())
+        if pt:
+            cond += " AND p.paid_date <= ?"
+            ca.append(pt.isoformat())
+        found = con.execute(
+            f"""SELECT p.*, s.name, s.local_id, COALESCE(j.name,'') jamaat FROM payments p
+                JOIN subscribers s ON s.id=p.subscriber_id LEFT JOIN jamaats j ON j.id=s.jamaat_id
+                WHERE 1=1{sc}{cond} ORDER BY p.paid_date, p.id""", sa + ca).fetchall()
+        if request.args.get("format") == "xlsx":
+            return xlsx_response("Payments", ["Date", "Receipt no", "Book no", "ID", "Local ID", "Name", "Jamaat",
+                                 "Amount", "Expiry date"],
+                                 [(dmy(p["paid_date"]), p["receipt_no"], p["book_no"], p["subscriber_id"],
+                                   p["local_id"], p["name"], p["jamaat"], p["amount"], dmy(p["expiry_date"]))
+                                  for p in found],
+                                 f"payments_{pf or 'start'}_to_{pt or 'end'}")
     if request.args.get("format") == "xlsx":
         return xlsx_response(f"FY {fy_label(y)}", ["Date", "Receipt no", "Book no", "ID", "Local ID", "Name",
                              "Jamaat", "Amount", "Expiry date"],
@@ -992,7 +1095,9 @@ def report_yearly():
     summary = [(yy, v[0], len(v[2]), v[1]) for yy, v in sorted(all_years.items(), reverse=True)]
     return render_template("report_yearly.html", y=y, months=months, by_jamaat=by_jamaat,
                            payments=payments, total=sum(p["amount"] for p in payments),
-                           summary=summary, years=[s[0] for s in summary] or [y])
+                           summary=summary, years=[s[0] for s in summary] or [y],
+                           pf=pf.isoformat() if pf else "", pt=pt.isoformat() if pt else "", found=found,
+                           found_total=sum(p["amount"] for p in found) if found is not None else 0)
 
 
 # ------------------------------------------------------------------ Excel import (admin only)
