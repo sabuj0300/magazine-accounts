@@ -27,6 +27,9 @@ FEE_PER_YEAR = 250      # Taka per year = 24 issues  ->  250/24 Taka per issue
 ISSUES_PER_YEAR = 24    # fortnightly magazine
 FY_START_MONTH = 7      # financial year July - June
 PER_PAGE = 50
+LOGIN_MAX_FAILS = 5          # wrong passwords in a row before the account is locked
+LOGIN_LOCK_MINUTES = 10
+LOGIN_FAIL_WINDOW = 30       # failures older than this many minutes are forgotten
 ROUND_TO = 1            # "amount to pay" is rounded UP to a multiple of this (1 = whole Taka, 5 = nearest 5 Taka)
 # Can a local Jama'at user record new payments? (False = only the central admin records money)
 JAMAAT_USERS_CAN_ADD_PAYMENTS = True
@@ -465,6 +468,14 @@ def login():
         con = db.get_db()
         u = con.execute("SELECT * FROM users WHERE lower(username)=lower(?)",
                         (request.form["username"].strip(),)).fetchone()
+        stamp = now_bd().strftime("%Y-%m-%d %H:%M:%S")
+        guarded = bool(u) and u["role"] != "admin"          # the Super admin can never be locked out
+        if guarded and u["locked_until"] and u["locked_until"] > stamp:
+            flash(f"This account is locked because of {LOGIN_MAX_FAILS} wrong passwords. Try again after "
+                  f"{u['locked_until'][11:16]} (Bangladesh time), or contact the Super admin "
+                  f"({mailer.admin_address()}) to unlock it.", "danger")
+            log_activity("Login blocked (account locked)", "", user={"id": u["id"], "username": u["username"], "role": u["role"]})
+            return render_template("login.html")
         if u and check_password_hash(u["password_hash"], request.form["password"]):
             dev = request.cookies.get("device_id") or secrets.token_hex(16)   # this browser's permanent id
             if (SINGLE_DEVICE_LOGIN and u["session_token"] and u["device_id"] != dev
@@ -473,8 +484,8 @@ def login():
                       f"{IDLE_MINUTES} minutes, or ask the central office to sign that device out.", "danger")
                 return render_template("login.html")
             token = secrets.token_hex(16)
-            con.execute("UPDATE users SET session_token=?, device_id=?, last_seen=? WHERE id=?",
-                        (token, dev, now_bd().strftime("%Y-%m-%d %H:%M:%S"), u["id"]))
+            con.execute("UPDATE users SET session_token=?, device_id=?, last_seen=?, fail_count=0, last_fail=NULL, "
+                        "locked_until=NULL WHERE id=?", (token, dev, stamp, u["id"]))
             con.commit()
             session.clear()
             session["uid"], session["tok"] = u["id"], token
@@ -484,8 +495,23 @@ def login():
             resp.set_cookie("device_id", dev, max_age=365 * 86400, httponly=True, samesite="Lax",
                             secure=bool(os.environ.get("RENDER")))
             return resp
-        flash("Wrong username or password.", "danger")
-        log_activity("Failed login", "username tried: " + request.form.get("username", "").strip()[:60],
+        locked_now = False
+        if guarded:
+            recent = u["last_fail"] and u["last_fail"] >= (now_bd() - timedelta(minutes=LOGIN_FAIL_WINDOW)).strftime("%Y-%m-%d %H:%M:%S")
+            n = ((u["fail_count"] or 0) if recent else 0) + 1
+            if n >= LOGIN_MAX_FAILS:
+                until = (now_bd() + timedelta(minutes=LOGIN_LOCK_MINUTES)).strftime("%Y-%m-%d %H:%M:%S")
+                con.execute("UPDATE users SET fail_count=0, last_fail=?, locked_until=? WHERE id=?", (stamp, until, u["id"]))
+                locked_now = True
+            else:
+                con.execute("UPDATE users SET fail_count=?, last_fail=? WHERE id=?", (n, stamp, u["id"]))
+            con.commit()
+        if locked_now:
+            flash(f"{LOGIN_MAX_FAILS} wrong passwords in a row. This account is locked for {LOGIN_LOCK_MINUTES} minutes "
+                  f"(until {until[11:16]}), or contact the Super admin ({mailer.admin_address()}) to unlock it.", "danger")
+        else:
+            flash("Wrong username or password.", "danger")
+        log_activity("Failed login" + (" - account locked" if locked_now else ""), "username tried: " + request.form.get("username", "").strip()[:60],
                      user={"id": u["id"], "username": u["username"], "role": u["role"]} if u else None)
     return render_template("login.html")
 
@@ -554,11 +580,13 @@ def users_page():
             flash(f"User '{username}' created.", "success")
         return redirect(url_for("users_page"))
     users = con.execute(
-        """SELECT u.id, u.username, u.role, u.session_token, u.last_seen, j.name AS jamaat FROM users u
+        """SELECT u.id, u.username, u.role, u.session_token, u.last_seen, u.locked_until, j.name AS jamaat FROM users u
            LEFT JOIN jamaats j ON j.id=u.jamaat_id ORDER BY u.role, j.name, u.username""").fetchall()
     online = {u["id"] for u in users if u["session_token"] and (_seen_ago(u["last_seen"]) is not None)
               and _seen_ago(u["last_seen"]) <= IDLE_MINUTES}
-    return render_template("users.html", users=users, online=online, idle=IDLE_MINUTES,
+    stamp = now_bd().strftime("%Y-%m-%d %H:%M:%S")
+    locked = {u["id"]: u["locked_until"][11:16] for u in users if u["locked_until"] and u["locked_until"] > stamp}
+    return render_template("users.html", users=users, online=online, idle=IDLE_MINUTES, locked=locked,
                            jamaats=con.execute("SELECT id,name FROM jamaats ORDER BY name").fetchall())
 
 
@@ -570,9 +598,20 @@ def user_password(uid):
         flash("Password must be at least 6 characters.", "danger")
     else:
         con = db.get_db()
-        con.execute("UPDATE users SET password_hash=? WHERE id=?", (generate_password_hash(pw), uid))
+        con.execute("UPDATE users SET password_hash=?, fail_count=0, last_fail=NULL, locked_until=NULL WHERE id=?",
+                    (generate_password_hash(pw), uid))
         con.commit()
         flash("Password reset.", "success")
+    return redirect(url_for("users_page"))
+
+
+@app.route("/users/<int:uid>/unlock", methods=["POST"])
+@superadmin_required
+def user_unlock(uid):
+    con = db.get_db()
+    con.execute("UPDATE users SET fail_count=0, last_fail=NULL, locked_until=NULL WHERE id=?", (uid,))
+    con.commit()
+    flash("The user can log in again.", "success")
     return redirect(url_for("users_page"))
 
 
@@ -633,7 +672,7 @@ def dashboard():
         f"""SELECT p.*, s.name, s.local_id, j.name AS jamaat FROM payments p
             JOIN subscribers s ON s.id=p.subscriber_id LEFT JOIN jamaats j ON j.id=s.jamaat_id
             WHERE 1=1{sc} ORDER BY p.paid_date DESC, p.id DESC LIMIT 10""", sa).fetchall()
-    return render_template("dashboard.html", counts=counts, in30=in30, fy=y, fy_total=fy_total,
+    return render_template("dashboard.html", counts=counts, total_all=sum(counts.values()), in30=in30, fy=y, fy_total=fy_total,
                            recent=recent)
 
 
@@ -645,6 +684,7 @@ def subscribers():
     sid = request.args.get("sid", "").strip()
     jam = jam_filter_value()
     status = request.args.get("status", "")
+    em = request.args.get("em", "")
     sort, d = get_sort("id")
     try:
         page = max(1, int(request.args.get("page", 1)))
@@ -671,13 +711,18 @@ def subscribers():
     if status:
         where.append("status=?")
         args.append(status)
+    if em == "yes":
+        where.append("email IS NOT NULL AND email<>''")
+    elif em == "no":
+        where.append("(email IS NULL OR email='')")
     w = " WHERE " + " AND ".join(where) if where else ""
     con = db.get_db()
     total = con.execute(f"SELECT COUNT(*) FROM v_subscribers{w}", args).fetchone()[0]
+    pages = max(1, -(-total // PER_PAGE))
+    page = min(page, pages)
     rows = con.execute(f"SELECT * FROM v_subscribers{w}{order_sql(sort, d)} LIMIT ? OFFSET ?",
                        args + [PER_PAGE, (page - 1) * PER_PAGE]).fetchall()
-    pages = max(1, -(-total // PER_PAGE))
-    return render_template("subscribers.html", rows=rows, total=total, page=page, pages=pages,
+    return render_template("subscribers.html", rows=rows, total=total, page=page, pages=pages, em=em,
                            q=q, sid=sid, jam=jam, status=status, sort=sort, dir=d, jamaats=jamaat_list())
 
 
@@ -888,9 +933,18 @@ def _current_expiry(sid, exclude_payment=None):
     return r[0]
 
 
-def _read_payment(sid, pid=None):
-    """Read and check the payment form. Returns the values tuple, or None (an error was flashed)."""
+def _receipt_exists(receipt, pid=None):
+    return db.get_db().execute(
+        "SELECT id, subscriber_id FROM payments WHERE lower(trim(receipt_no))=lower(?) AND id IS NOT ?",
+        ((receipt or "").strip(), pid)).fetchone()
+
+
+def _read_payment(sid, pid=None, allow_dup=False):
+    """Read and check the payment form. Returns the values tuple, or None (an error was flashed).
+    Receipt no and Book no are required; a Receipt no already used by ANY other payment is refused
+    unless allow_dup (the Super admin decides that).  g.is_dup tells that an allowed duplicate was found."""
     f = request.form
+    g.is_dup = False
     paid = parse_date(f.get("paid_date"))
     exp = parse_date(f.get("expiry_date"))
     try:
@@ -903,20 +957,24 @@ def _read_payment(sid, pid=None):
     vals = (f.get("receipt_no", "").strip() or None, f.get("book_no", "").strip() or None,
             paid.isoformat(), amount, exp.isoformat(), f.get("note", "").strip() or None)
     con = db.get_db()
-    if vals[0]:                                   # same ID + Receipt No + Book No = double entry
-        dup = con.execute("""SELECT id FROM payments WHERE subscriber_id=? AND lower(receipt_no)=lower(?)
-                              AND lower(COALESCE(book_no,''))=lower(?) AND id IS NOT ?""",
-                          (sid, vals[0], vals[1] or "", pid)).fetchone()
-        if dup:
-            flash("Blocked: this subscriber already has a payment with the same Receipt No and Book No.", "danger")
+    old = con.execute("SELECT receipt_no, book_no FROM payments WHERE id=?", (pid,)).fetchone() if pid else None
+    for val, key in ((vals[0], "receipt_no"), (vals[1], "book_no")):
+        if not val and not (old and not (old[key] or "")):          # an old record that never had one may stay empty
+            flash("Receipt no and Book no are both required.", "danger")
             return None
+    if vals[0] and not (old and (old["receipt_no"] or "").strip().lower() == vals[0].lower()):
+        d = _receipt_exists(vals[0], pid)
+        if d:
+            if not allow_dup:
+                g.dup_receipt = True
+                flash(f"Receipt no {vals[0]} is already used by another payment (subscriber #{d['subscriber_id']}). "
+                      "A duplicate receipt no must be approved by the Super admin.", "danger")
+                return None
+            g.is_dup = True
     return vals
 
 
-def _save_payment(sid, pid=None):
-    vals = _read_payment(sid, pid)
-    if vals is None:
-        return False
+def _write_payment(sid, pid, vals):
     con = db.get_db()
     if pid:
         con.execute("""UPDATE payments SET receipt_no=?, book_no=?, paid_date=?, amount=?,
@@ -925,6 +983,16 @@ def _save_payment(sid, pid=None):
         con.execute("""INSERT INTO payments(receipt_no,book_no,paid_date,amount,expiry_date,note,subscriber_id)
                        VALUES (?,?,?,?,?,?,?)""", vals + (sid,))
     con.commit()
+
+
+PAY_KEYS = ("receipt_no", "book_no", "paid_date", "amount", "expiry_date", "note")
+
+
+def _save_payment(sid, pid=None, allow_dup=False):
+    vals = _read_payment(sid, pid, allow_dup)
+    if vals is None:
+        return False
+    _write_payment(sid, pid, vals)
     return True
 
 
@@ -934,9 +1002,24 @@ def payment_new(sid):
     if not can_pay():
         abort(403)
     s = load_sub(sid)
-    if request.method == "POST" and _save_payment(sid):
-        flash("Payment recorded.", "success")
-        return redirect(url_for("subscriber_view", sid=sid))
+    if request.method == "POST":
+        act = request.form.get("dup_action", "")
+        vals = _read_payment(sid, None, allow_dup=act in ("allow", "request"))
+        if vals is not None:
+            if g.is_dup and not is_superadmin():          # others ask the Super admin
+                db.get_db().execute(
+                    """INSERT INTO change_requests(created_at,user_id,username,kind,payment_id,subscriber_id,new_json)
+                       VALUES (?,?,?,?,?,?,?)""",
+                    (now_bd().strftime("%Y-%m-%d %H:%M:%S"), g.user["id"], g.user["username"], "new_dup", None, sid,
+                     json.dumps(dict(zip(PAY_KEYS, vals)), default=str)))
+                db.get_db().commit()
+                g.log_label = "Requested payment with duplicate receipt no"
+                flash("Sent to the Super admin for approval (duplicate receipt no). The payment is added when it is "
+                      "approved. See the menu: Pending approvals.", "success")
+                return redirect(url_for("subscriber_view", sid=sid))
+            _write_payment(sid, None, vals)
+            flash("Payment recorded.", "success")
+            return redirect(url_for("subscriber_view", sid=sid))
     cur = _current_expiry(sid)
     quotes = [{"key": o["key"], "label": o["label"], "amount": o["amount"], "issues": o["issues"],
                "from_dmy": o["from"].strftime("%d-%m-%Y"), "until": o["until"].isoformat(),
@@ -944,7 +1027,7 @@ def payment_new(sid):
     dq = renewal_quote(cur, 0)                # default: pay up to the 30 June of the running financial year
     default = {"paid_date": today().isoformat(), "amount": dq["amount"], "expiry_date": dq["until"].isoformat()}
     return render_template("payment_form.html", s=s, p=request.form or default,
-                           current_expiry=cur, edit=False, quotes=quotes)
+                           current_expiry=cur, edit=False, quotes=quotes, dup=g.get("dup_receipt"))
 
 
 def _pending_for(pid):
@@ -978,15 +1061,16 @@ def payment_edit(pid):
         if manager:                                   # a Manager only asks; Admin / Author approve
             vals = _read_payment(sid, pid)
             if vals is not None:
-                _new_request("edit", p, dict(zip(("receipt_no", "book_no", "paid_date", "amount", "expiry_date", "note"), vals)))
+                _new_request("edit", p, dict(zip(PAY_KEYS, vals)))
                 flash("Your edit request was sent for approval (Admin or Author). See the menu: Pending approvals.", "success")
                 return redirect(url_for("subscriber_view", sid=sid))
-        elif _save_payment(sid, pid):
+        elif _save_payment(sid, pid, allow_dup=request.form.get("dup_action") == "allow"):
             flash("Payment updated.", "success")
             return redirect(url_for("subscriber_view", sid=sid))
     s = con.execute("SELECT * FROM v_subscribers WHERE id=?", (sid,)).fetchone()
     return render_template("payment_form.html", s=s, p=request.form or p, quotes=[],
-                           current_expiry=_current_expiry(sid, pid), edit=True, pid=pid, request_mode=manager)
+                           current_expiry=_current_expiry(sid, pid), edit=True, pid=pid, request_mode=manager,
+                           dup=g.get("dup_receipt"))
 
 
 @app.route("/payments/<int:pid>/delete", methods=["POST"])
@@ -1012,7 +1096,8 @@ def payment_delete(pid):
 def _pending_count():
     try:
         if g.get("user") is not None and g.user["role"] in ("admin", "viewer"):
-            return db.get_db().execute("SELECT COUNT(*) FROM change_requests WHERE status='Pending'").fetchone()[0]
+            return db.get_db().execute("SELECT COUNT(*) FROM change_requests WHERE status='Pending'"
+                                       + ("" if g.user["role"] == "admin" else " AND kind<>'new_dup'")).fetchone()[0]
     except Exception:
         pass
     return 0
@@ -1022,10 +1107,8 @@ def _pending_count():
 @login_required
 def pending_page():
     """Admin and Author decide; a Manager sees only his own requests and their result."""
-    if g.user["role"] not in ("admin", "viewer", "manager"):
-        abort(403)
     con = db.get_db()
-    own = g.user["role"] == "manager"
+    own = g.user["role"] not in ("admin", "viewer")
     rows = con.execute(f"""SELECT r.*, s.name AS sub_name, s.jamaat AS sub_jamaat FROM change_requests r
                            LEFT JOIN v_subscribers s ON s.id=r.subscriber_id
                            {'WHERE r.user_id=?' if own else ''} ORDER BY (r.status='Pending') DESC, r.id DESC LIMIT 200""",
@@ -1046,10 +1129,20 @@ def pending_decide(rid):
     if r["status"] != "Pending":
         flash("This request was already decided.", "warning")
         return redirect(url_for("pending_page"))
+    if r["kind"] == "new_dup" and not is_superadmin():
+        abort(403)                                    # duplicate receipt numbers: Super admin only
     approve = request.form.get("action") == "approve"
     note = request.form.get("note", "").strip()[:300] or None
     status = "Approved" if approve else "Rejected"
-    if approve:
+    if approve and r["kind"] == "new_dup":
+        n = json.loads(r["new_json"])
+        if not con.execute("SELECT 1 FROM subscribers WHERE id=?", (r["subscriber_id"],)).fetchone():
+            status, note = "Rejected", "The subscriber no longer exists."
+        else:
+            con.execute("""INSERT INTO payments(receipt_no,book_no,paid_date,amount,expiry_date,note,subscriber_id)
+                           VALUES (?,?,?,?,?,?,?)""", (n.get("receipt_no"), n.get("book_no"), n["paid_date"], n["amount"],
+                                                       n["expiry_date"], n.get("note"), r["subscriber_id"]))
+    elif approve:
         p = con.execute("SELECT id FROM payments WHERE id=?", (r["payment_id"],)).fetchone()
         if not p:
             status, note = "Rejected", "The payment no longer exists."
@@ -1925,7 +2018,7 @@ CHANGE_LABELS = {
     "subscriber_new": "Added subscriber", "subscriber_edit": "Edited subscriber",
     "payment_new": "Added payment", "payment_edit": "Edited payment", "payment_delete": "Deleted payment",
     "import_confirm": "Imported data", "jamaats_page": "Added Jama'at", "jamaat_rename": "Updated Jama'at",
-    "users_page": "Created user", "user_password": "Reset a user's password", "user_signout": "Signed a user out",
+    "users_page": "Created user", "user_password": "Reset a user's password", "user_signout": "Signed a user out", "user_unlock": "Unlocked a user",
     "user_delete": "Deleted user", "account_password": "Changed own password", "backup_run": "Ran backup",
     "feedback_page": "Sent a suggestion/problem", "feedback_reply": "Replied to a suggestion/problem",
     "emails_send": "Started e-mail sending", "pending_decide": "Decided a payment request", "subscriber_email": "E-mailed a subscriber's status",
@@ -1976,7 +2069,7 @@ def capture_before():
                                       ON j.id=s.jamaat_id WHERE s.id=?""", (va.get("sid"),)).fetchone()
         elif ep in ("payment_edit", "payment_delete"):
             g.before = con.execute("SELECT * FROM payments WHERE id=?", (va.get("pid"),)).fetchone()
-        elif ep in ("user_password", "user_signout", "user_delete"):
+        elif ep in ("user_password", "user_signout", "user_delete", "user_unlock"):
             g.before = con.execute("SELECT username FROM users WHERE id=?", (va.get("uid"),)).fetchone()
         elif ep == "jamaat_rename":
             g.before = con.execute("SELECT name, email FROM jamaats WHERE id=?", (va.get("jid"),)).fetchone()
@@ -2018,7 +2111,7 @@ def _change_detail(ep, resp):
         return f"kind: {va.get('kind')}"
     if ep == "users_page":
         return f"user '{_short(f.get('username'))}', role {f.get('role')}"
-    if ep in ("user_password", "user_signout", "user_delete"):
+    if ep in ("user_password", "user_signout", "user_delete", "user_unlock"):
         return f"user '{b['username'] if b else va.get('uid')}'"
     if ep == "jamaats_page":
         return _short(f.get("name"))
@@ -2040,7 +2133,7 @@ def log_changes(resp):
         if (request.method == "POST" and ep in CHANGE_LABELS and g.get("user") is not None
                 and resp.status_code in (301, 302, 303, 307, 308)
                 and not any(c == "danger" for c, _ in session.get("_flashes", []))):
-            label = CHANGE_LABELS[ep]
+            label = g.get("log_label") or CHANGE_LABELS[ep]
             if ep in ("payment_edit", "payment_delete") and g.user["role"] == "manager":
                 label = "Requested payment " + ("edit" if ep == "payment_edit" else "delete")
             log_activity(label, _change_detail(ep, resp))
