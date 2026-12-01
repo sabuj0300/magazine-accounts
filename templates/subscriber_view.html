@@ -1,7 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ s.name }}{% endblock %}
 {% block body %}
-<style>@media print{.dueblock{display:none}.dueblock.shown{display:block!important}}</style>
 <div class="bar noprint">
   <h1 style="margin:0">#{{ s.id }} {{ s.name }} <span class="tag {{ s.status }}">{{ s.status }}</span></h1>
   <span style="flex:1"></span>
@@ -26,8 +25,7 @@
   {% if s.notes %}<div style="grid-column:1/-1"><span class="mut">Notes</span><br>{{ s.notes }}</div>{% endif %}
 </div>
 
-<p class="noprint"><button type="button" class="btn sec" id="dueBtn" onclick="var b=document.getElementById('dueBox');var on=b.style.display==='none';b.style.display=on?'block':'none';b.classList.toggle('shown',on);this.textContent=on?'Hide payment due after the valid date':'Show payment due after the valid date'">Show payment due after the valid date</button></p>
-<div class="card dueblock" id="dueBox" style="display:none">
+<div class="card noprint" id="dueBox">
   <h2 style="margin-top:0">Payment due after the valid date</h2>
   <p>Subscription valid until <b>{{ s.expiry|dmy or '—' }}</b>
   {% if s.status=='Expired' %}— <span style="color:#b42318"><b>expired {{ overdue }} day{{ '' if overdue==1 else 's' }} ago</b></span>

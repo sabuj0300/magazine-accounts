@@ -2,7 +2,7 @@
 {% block title %}Dashboard{% endblock %}
 {% block body %}
 <h1>Dashboard</h1>
-<div class="grid">
+<div class="grid one">
   <div class="stat"><b>{{ total_all }}</b><span>Total subscribers (active + inactive)</span></div>
   <div class="stat"><b>{{ counts.get('Valid',0) }}</b><span>Current subscribers</span></div>
   <div class="stat"><b>{{ in30 }}</b><span>Expiring within 1 month</span></div>
@@ -12,6 +12,7 @@
 </div>
 
 <h2>Find a subscriber</h2>
+<div style="display:flex;gap:28px;flex-wrap:wrap;align-items:end">
 <form class="filters" action="{{ url_for('subscribers') }}">
   <div><input name="sid" size="14" inputmode="numeric" pattern="[0-9]*" placeholder="Find by ID only"></div>
   <button class="btn">Go to ID</button>
@@ -20,6 +21,7 @@
   <div><input name="q" placeholder="Name, ID, Local ID, mobile, address…" size="36" autofocus></div>
   <button class="btn">Search</button>
 </form>
+</div>
 
 <h2>Latest payments</h2>
 <div class="wrap"><table>

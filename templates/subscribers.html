@@ -42,6 +42,9 @@
     {% for k, v in request.args.items() if k != 'page' %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
     <label style="margin:0">Go to page</label><input type="number" name="page" min="1" max="{{ pages }}" value="{{ page }}" style="width:80px" required>
     <button class="btn sm">Go</button></form>
+  <form method="get" style="display:flex;gap:6px;align-items:center;margin:0">
+    {% for k, v in request.args.items() if k not in ('page','per') %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+    <label style="margin:0">Rows per page</label><select name="per" onchange="this.form.submit()">{% for c in rows_choices %}<option {{ 'selected' if c|int==per }}>{{ c }}</option>{% endfor %}</select></form>
   <span class="mut">✉ = has an e-mail address</span>
 </div>
 {% endblock %}

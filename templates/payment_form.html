@@ -8,7 +8,7 @@
 {% if quotes %}
 <div class="card">
   <b>Quick amounts</b> <span class="mut">(click one to fill the amount and the valid-until date; counted from the day after the current valid date)</span>
-  <div class="bar" style="margin:10px 0 0">
+  <div class="quotes">
     {% for q in quotes %}
     <button type="button" class="btn sec quote" data-amount="{{ q.amount }}" data-until="{{ q.until }}" title="{{ q.from_dmy }} → {{ q.until_dmy }}">
       {{ q.label }}<br><b>৳{{ q.amount }}</b> · {{ q.issues }} issues · valid until <b>{{ q.until_dmy }}</b></button>
