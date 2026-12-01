@@ -15,7 +15,7 @@
   {{ sort_select(sort, dir) }}
   <button class="btn">Show</button>
   <a class="btn sec" href="{{ url_for('report_jamaat', jamaat=jam, status=status, sort=sort, dir=dir, format='xlsx') }}">Download Excel</a>
-  <a class="btn sec" href="#" onclick="window.print();return false">Print</a>
+  {% include "_printbtns.html" %}
 </form>
 <p class="mut noprint" style="margin-top:-6px">Members are grouped by Jama'at; the sorting is applied inside each Jama'at (choose "Jama'at" to reverse the order of the groups).</p>
 <div class="wrap printfit"><table>

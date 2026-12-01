@@ -24,6 +24,12 @@
 <p><label>Notes</label><textarea name="notes" rows="2">{{ s.notes or '' }}</textarea></p>
 <p><label style="display:inline"><input type="checkbox" name="by_hand" {{ 'checked' if s.by_hand }}> Delivered by hand (not by post)</label>
 &nbsp;&nbsp;<label style="display:inline"><input type="checkbox" name="active" {{ 'checked' if s.active }}> Active</label></p>
+<script>
+function tidy(v){v=v.replace(/\.(?=[^\s.])/g,'. ').replace(/\s+/g,' ').trim();
+  return v.replace(/[A-Za-z]+/g,function(w){return w.charAt(0).toUpperCase()+w.slice(1).toLowerCase();});}
+['name','father_name'].forEach(function(n){var el=document.querySelector('input[name='+n+']');
+  if(el) el.addEventListener('blur',function(){el.value=tidy(el.value);});});
+</script>
 <button class="btn">Save</button>
 <a class="btn sec" href="{{ url_for('subscribers') if new else url_for('subscriber_view', sid=s.id) }}">Cancel</a>
 </form>

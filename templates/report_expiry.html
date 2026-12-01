@@ -24,7 +24,7 @@
   <div><label>&nbsp;</label><label style="display:inline-flex;gap:6px;align-items:center;margin:0;font-weight:400"><input type="checkbox" name="addr" value="1" style="width:auto" {{ 'checked' if show_addr }} onchange="document.getElementById('xt').classList.toggle('noaddr',!this.checked)"> Show address (also printed)</label></div>
   <button class="btn">Show</button>
   <a class="btn sec" href="{{ url_for('report_expiry') }}?mode={{ mode }}&from={{ d_from }}&to={{ d_to }}&jamaat={{ jam }}&pay_to={{ pay_to }}&sort={{ sort }}&dir={{ dir }}&sid={{ sid }}&q={{ q|urlencode }}&format=xlsx">Download Excel</a>
-  <a class="btn sec" href="#" onclick="window.print();return false">Print</a>
+  {% include "_printbtns.html" %}
 </form>
 {% if sid or q %}<p class="mut noprint"><b>Search result:</b> the date range and the Show setting are ignored while you search; clear both boxes to go back to the expiry list.</p>{% endif %}
 <p class="mut noprint">Price: ৳{{ FEE }} for 24 issues = ৳{{ '%.2f'|format(FEE/24) }} per issue.

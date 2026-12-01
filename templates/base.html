@@ -72,8 +72,21 @@ textarea{width:100%}
 .pager a{margin-right:6px} .grp td{background:var(--g2);font-weight:700}
 .em{color:var(--g);font-size:.9em;cursor:default}
 .bdg{background:#e0a100;color:#fff;border-radius:99px;padding:0 7px;font-size:11px;margin-left:4px}
-body.nomenu .layout{grid-template-columns:minmax(0,1fr)}body.nomenu aside.side{display:none}
-@media(max-width:860px){.layout{grid-template-columns:1fr}aside.side{order:-1;position:static;max-height:70vh}}
+aside.side .sfind{width:100%;margin:2px 0 6px;padding:7px 9px;border:0;border-radius:7px;background:rgba(255,255,255,.95);color:#222}
+aside.side .sfind::placeholder{color:#777}
+body.nomenu .layout{grid-template-columns:58px minmax(0,1fr)}
+body.nomenu aside.side{width:58px;padding:10px 5px;overflow-x:hidden;transition:width .16s ease;z-index:60;position:sticky}
+body.nomenu aside.side a{justify-content:center;padding:9px 0;gap:0;border-left-width:0}
+body.nomenu aside.side span,body.nomenu aside.side h4,body.nomenu aside.side .ver,body.nomenu aside.side .sfind{display:none}
+body.nomenu aside.side h4+a{margin-top:0}
+body.nomenu aside.side:hover,body.nomenu aside.side:focus-within{width:250px;overflow-y:auto;box-shadow:0 6px 22px rgba(0,0,0,.35)}
+body.nomenu aside.side:hover a,body.nomenu aside.side:focus-within a{justify-content:flex-start;padding:9px 12px;gap:11px;border-left-width:3px}
+body.nomenu aside.side:hover span,body.nomenu aside.side:hover h4,body.nomenu aside.side:hover .ver,body.nomenu aside.side:hover .sfind,
+body.nomenu aside.side:focus-within span,body.nomenu aside.side:focus-within h4,body.nomenu aside.side:focus-within .ver,body.nomenu aside.side:focus-within .sfind{display:block}
+body.nomenu aside.side:hover a span,body.nomenu aside.side:focus-within a span{display:inline}
+body.nomenu aside.side:not(:hover):not(:focus-within) a{position:relative}
+@media(max-width:860px){.layout,body.nomenu .layout{grid-template-columns:1fr}aside.side,body.nomenu aside.side{order:-1;position:static;max-height:70vh;width:auto}
+ body.nomenu aside.side{display:none}}
 .printhead{display:none}
 .grid.one{grid-template-columns:repeat(6,minmax(0,1fr))}.grid.one .stat{padding:12px 10px}.grid.one .stat b{font-size:clamp(20px,1.7vw,28px)}.grid.one .stat span{font-size:clamp(11px,.85vw,13px)}
 @media(max-width:1000px){.grid.one{grid-template-columns:repeat(3,minmax(0,1fr))}}
@@ -81,7 +94,7 @@ body.nomenu .layout{grid-template-columns:minmax(0,1fr)}body.nomenu aside.side{d
 .quotes .quote{flex:1 1 0;min-width:130px;padding:4px 8px;font-size:12px;line-height:1.3;text-align:center}
 @page{size:A4;margin:8mm}
 @media print{header.top,aside.side,.noprint,form.filters{display:none!important}body{background:#fff;font-size:9pt}.layout{display:block;padding:0}.wrap{border:0;overflow:visible}
- .printhead{display:block;text-align:center;margin:0 0 6px}.ph1{font-size:24pt;font-weight:800;line-height:1.1}.ph2{font-size:10.5pt}.ph3{font-size:9.5pt}.ph4{font-size:13pt;margin-top:4px}
+ .printhead{display:block;text-align:center;margin:0 0 6px}.ph1{font-size:24pt;font-weight:800;line-height:1.1}.ph2{font-size:10.5pt}.ph3{font-size:9.5pt}.ph4{font-size:13pt;text-align:left;border-top:2.5px solid #000;margin-top:6px;padding-top:3px}
  .printfit table{width:100%!important;table-layout:auto;font-size:8.5pt}.printfit td,.printfit th{white-space:normal;padding:2px 4px;word-break:normal;overflow-wrap:break-word}.printfit td.s,.printfit th.s{white-space:nowrap;width:1%;overflow-wrap:normal}
  .printfit a{color:#000;text-decoration:none}.printfit .tag{background:none!important;border:0;padding:0;color:#000}.printfit tr{page-break-inside:avoid}}
 </style>
@@ -104,6 +117,7 @@ body.nomenu .layout{grid-template-columns:minmax(0,1fr)}body.nomenu aside.side{d
 <div class="layout">
 <aside class="side noprint">
   {% set ep = request.endpoint %}
+  <input type="search" class="sfind" id="menuFind" placeholder="Search menu…" autocomplete="off" aria-label="Search menu">
   <h4>Main</h4>
   <a href="{{ url_for('dashboard') }}" class="{{ 'on' if ep=='dashboard' }}">{{ ico('home') }}<span>Dashboard</span></a>
   <a href="{{ url_for('subscribers') }}" class="{{ 'on' if ep in ('subscribers','subscriber_view','subscriber_edit','payment_new','payment_edit') }}">{{ ico('users') }}<span>Subscribers</span></a>
@@ -137,6 +151,7 @@ body.nomenu .layout{grid-template-columns:minmax(0,1fr)}body.nomenu aside.side{d
 </main>
 {% endif %}
 <script>
+function printAs(o){var s=document.getElementById('pgsz');if(!s){s=document.createElement('style');s.id='pgsz';document.head.appendChild(s);}s.textContent='@page{size:A4 '+o+';margin:8mm}';window.print();}
 (function(){
   var b=document.body, KEY="menuHidden";
   try{ if(localStorage.getItem(KEY)==="1") b.classList.add("nomenu"); }catch(e){}
@@ -145,6 +160,25 @@ body.nomenu .layout{grid-template-columns:minmax(0,1fr)}body.nomenu aside.side{d
     b.classList.toggle("nomenu");
     try{ localStorage.setItem(KEY,b.classList.contains("nomenu")?"1":"0"); }catch(e){}
   });
+  var mf=document.getElementById("menuFind");
+  if(mf){
+    var side=mf.parentNode;
+    mf.addEventListener("input",function(){
+      var q=mf.value.toLowerCase().trim(), kids=Array.prototype.slice.call(side.children), head=null, any=false;
+      kids.forEach(function(el){
+        if(el.tagName==="H4"){ head=el; el.style.display=""; el._n=0; }
+        else if(el.tagName==="A"){
+          var ok=!q||el.textContent.toLowerCase().indexOf(q)>-1; el.style.display=ok?"":"none";
+          if(ok&&head) head._n++;
+        }
+      });
+      kids.forEach(function(el){ if(el.tagName==="H4") el.style.display=(q&&!el._n)?"none":""; });
+    });
+    mf.addEventListener("keydown",function(e){
+      if(e.key==="Enter"){ var a=Array.prototype.filter.call(side.querySelectorAll("a"),function(x){return x.style.display!=="none"})[0]; if(a) location.href=a.href; }
+      if(e.key==="Escape"){ mf.value=""; mf.dispatchEvent(new Event("input")); mf.blur(); }
+    });
+  }
   var um=document.getElementById("userMenu");
   document.addEventListener("click",function(e){ if(um && um.open && !um.contains(e.target)) um.open=false; });
   document.addEventListener("keydown",function(e){ if(e.key==="Escape" && um) um.open=false; });

@@ -18,15 +18,17 @@
 {% endif %}
 
 <form method="post" class="card">
-<div class="row">
+<style>.pf{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}.pf .wide{grid-column:span 3}@media(max-width:800px){.pf{grid-template-columns:1fr 1fr}.pf .wide{grid-column:span 2}}</style>
+<div class="pf">
   <div><label>Payment date *</label><input type="date" name="paid_date" id="paid" value="{{ p.paid_date }}" required></div>
   <div><label>Amount (Taka) *</label><input name="amount" id="amt" value="{{ p.amount }}" required></div>
   <div><label>Receipt no *</label><input name="receipt_no" value="{{ p.receipt_no or '' }}" {{ 'required' if not (edit and not p.receipt_no) }}></div>
   <div><label>Book no *</label><input name="book_no" value="{{ p.book_no or '' }}" {{ 'required' if not (edit and not p.book_no) }}></div>
   <div><label>Subscription valid until *</label><input type="date" name="expiry_date" id="exp" value="{{ p.expiry_date or '' }}" required>
     <div class="mut" style="font-size:12px" id="hint">Filled automatically with the last date of the running financial year (30 June); changing the amount re-calculates it. You can change it.</div></div>
+  <div class="wide"><label>Note</label><input name="note" value="{{ p.note or '' }}" style="width:100%"></div>
 </div>
-<p><label>Note</label><input name="note" value="{{ p.note or '' }}" style="width:100%"></p>
+<div style="height:14px"></div>
 {% if dup %}<div class="flash danger" style="display:block">
   <b>This receipt no is already used by another payment.</b> It must be unique. If it really has to be repeated, the Super admin must approve it:
   <div style="margin-top:8px">{% if is_superadmin %}<button class="btn" name="dup_action" value="allow" onclick="return confirm('Save this payment with a duplicate receipt no?')">Save anyway (Super admin)</button>

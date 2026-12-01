@@ -3,5 +3,5 @@
   <div class="ph1">The Fortnightly Ahmadi</div>
   <div class="ph2">Ahmadiyya Muslim Jama’at, Bangladesh, 4 Bakshi Bazar Road, Dhaka-1211</div>
   <div class="ph3">Phone: 88-02-7300808 Ext: 100, Mobile: 01711-646373, e-mail: na.amjb1913@gmail.com</div>
-  {% if sel_jamaat %}<div class="ph4"><b>{{ sel_jamaat }}</b> ({{ count }})</div>{% endif %}
+  {% if sel_jamaat %}<div class="ph4"><b>{{ sel_jamaat }}</b> ({{ sel_stats.exp if sel_stats else 0 }}/{{ sel_stats.tot if sel_stats else count }})</div>{% endif %}
 </div>
