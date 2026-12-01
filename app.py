@@ -1469,7 +1469,9 @@ def _cell_text(v):
         v = int(v)
     if isinstance(v, (datetime, date)):
         return v.strftime("%Y-%m-%d")
-    return " ".join(str(v).replace("\r", " ").replace("\n", ", ").split())
+    lines = [" ".join(p.split()) for p in str(v).replace("\r", "\n").split("\n")]
+    lines = [p.rstrip(",") for p in lines if p]                  # a line break inside a cell becomes ", "
+    return ", ".join(lines)
 
 
 def _parse_any_date(s):
@@ -1557,8 +1559,9 @@ def _summarize(results, spec, **extra):
     return out
 
 
-def process_subscribers(rows, commit=False):
-    """Check every row (and save the good ones when commit=True)."""
+def process_subscribers(rows, commit=False, update=False):
+    """Check every row (and save the good ones when commit=True).
+    update=True: a row whose ID already exists UPDATES that subscriber (empty cells keep the old value)."""
     spec = IMPORT_SPECS["subscribers"]
     con = db.get_db()
     jam_ids = {r["name"].lower(): r["id"] for r in con.execute("SELECT id, name FROM jamaats")}
@@ -1586,13 +1589,15 @@ def process_subscribers(rows, commit=False):
             if merr:
                 errs.append(merr)
         mobile = mob["mobile"] or ""
-        if not name:
-            errs.append("Name is missing")
-        if not jname:
-            errs.append("Jama'at is missing")
         sid, e = _parse_id(r["id"])
         if e:
             errs.append(e)
+        old_sub = con.execute("SELECT * FROM subscribers WHERE id=?", (sid,)).fetchone() if (update and sid is not None) else None
+        if not old_sub:
+            if not name:
+                errs.append("Name is missing")
+            if not jname:
+                errs.append("Jama'at is missing")
         d = r["by_hand"].strip().lower()
         by_hand = 1 if d in ("by hand", "byhand", "hand") else 0
         if d not in ("", "post", "by hand", "byhand", "hand"):
@@ -1603,6 +1608,60 @@ def process_subscribers(rows, commit=False):
             errs.append("Active must be Yes or No")
         if errs:
             res["status"], res["notes"] = "skip", errs
+            continue
+        if old_sub:                                  # ---- UPDATE an existing subscriber (same ID)
+            if sid in seen_id:
+                block(f"ID {sid} appears twice in this file")
+                continue
+            seen_id.add(sid)
+            res["update"] = True
+            ch = {}
+            def put(col, new, shown=None):
+                if new not in (None, "") and (old_sub[col] or "") != new:
+                    ch[col] = new
+            put("name", name)
+            put("father_name", father)
+            put("address", r["address"])
+            put("mobile", mob["mobile"])
+            put("mobile2", mob["mobile2"])
+            put("mobile3", mob["mobile3"])
+            put("email", email if email and "@" in email else "")
+            put("notes", r["notes"])
+            if r["by_hand"].strip() and by_hand != (old_sub["by_hand"] or 0):
+                ch["by_hand"] = by_hand
+            if r["active"].strip() and active != (old_sub["active"] or 0):
+                ch["active"] = active
+            jid = old_sub["jamaat_id"]
+            if jname:
+                nj = jam_ids.get(jname.lower())
+                if nj is None and not is_superadmin():
+                    block(f"Jama'at \"{jname}\" does not exist - only the Admin can add a new Jama'at")
+                    continue
+                if nj is None:
+                    e2 = new_jamaats.setdefault(jname.lower(), [jname, 0])
+                    e2[1] += 1
+                    warn("New Jama'at will be created")
+                if nj != jid:
+                    ch["jamaat_id"] = nj if nj is not None else ("new", jname)
+                    jid = nj
+            if local_id and (old_sub["local_id"] or "").lower() != local_id.lower():
+                if jid is not None:
+                    c = con.execute("SELECT id, name FROM subscribers WHERE jamaat_id=? AND lower(local_id)=lower(?) AND id<>?",
+                                    (jid, local_id, sid)).fetchone()
+                    if c:
+                        block(f"Local ID {local_id} already belongs to #{c['id']} {c['name']}")
+                        continue
+                ch["local_id"] = local_id
+            if not ch:
+                res["notes"].append("Already the same - nothing to change")
+                res["status"] = "skip"
+                continue
+            res["notes"].append("UPDATE #%s: %s" % (sid, ", ".join(sorted(k.replace("_id", "") if k != "local_id" else k for k in ch))))
+            if commit:
+                if isinstance(ch.get("jamaat_id"), tuple):
+                    ch["jamaat_id"] = get_or_create_jamaat(ch["jamaat_id"][1])
+                con.execute("UPDATE subscribers SET " + ", ".join(f"{k}=?" for k in ch) + " WHERE id=?",
+                            list(ch.values()) + [sid])
             continue
         # ---- the central ID
         if sid is not None:
@@ -1837,8 +1896,9 @@ def import_page(kind):
             return redirect(url_for("import_page", kind=kind))
         token = save_pending(kind, rows)
         session["import_token"] = token
-        return render_template("import_preview.html", kind=kind, spec=spec, token=token, extra=extra,
-                               filename=f.filename, result=PROCESSORS[kind](rows))
+        upd = bool(request.form.get("update")) and kind == "subscribers"
+        return render_template("import_preview.html", kind=kind, spec=spec, token=token, extra=extra, update=upd,
+                               filename=f.filename, result=PROCESSORS[kind](rows, **({"update": True} if upd else {})))
     return render_template("import.html", kind=kind, spec=spec)
 
 
@@ -1851,7 +1911,8 @@ def import_confirm(kind):
     if rows is None:
         flash("This upload has expired. Please upload the file again.", "warning")
         return redirect(url_for("import_page", kind=kind))
-    result = PROCESSORS[kind](rows, commit=True)
+    upd = bool(request.form.get("update")) and kind == "subscribers"
+    result = PROCESSORS[kind](rows, commit=True, **({"update": True} if upd else {}))
     db.sync_sequences(db.get_db())
     db.get_db().commit()
     drop_pending(token)
