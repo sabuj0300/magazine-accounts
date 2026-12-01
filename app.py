@@ -27,6 +27,7 @@ FEE_PER_YEAR = 250      # Taka per year = 24 issues  ->  250/24 Taka per issue
 ISSUES_PER_YEAR = 24    # fortnightly magazine
 FY_START_MONTH = 7      # financial year July - June
 PER_PAGE = 50
+ROWS_CHOICES = ("50", "100", "200", "500")      # rows per page the user can choose
 LOGIN_MAX_FAILS = 5          # wrong passwords in a row before the account is locked
 LOGIN_LOCK_MINUTES = 10
 LOGIN_FAIL_WINDOW = 30       # failures older than this many minutes are forgotten
@@ -408,6 +409,16 @@ def xlsx_response(title, headers, rows, filename):
         "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"})
 
 
+def selected_jamaat_name(jam):
+    """Name printed in the 4th line of the report header when one Jama'at is chosen."""
+    if jam == "none":
+        return "(No Jama'at)"
+    if jam and str(jam).isdigit():
+        r = db.get_db().execute("SELECT name FROM jamaats WHERE id=?", (int(jam),)).fetchone()
+        return r["name"] if r else ""
+    return ""
+
+
 def jamaat_list():
     if not is_admin():
         return db.get_db().execute("SELECT id, name FROM jamaats WHERE id=?",
@@ -718,11 +729,16 @@ def subscribers():
     w = " WHERE " + " AND ".join(where) if where else ""
     con = db.get_db()
     total = con.execute(f"SELECT COUNT(*) FROM v_subscribers{w}", args).fetchone()[0]
-    pages = max(1, -(-total // PER_PAGE))
+    per = request.args.get("per", "")
+    per = int(per) if per in ROWS_CHOICES else int(session.get("per_page", PER_PAGE))
+    if str(per) not in ROWS_CHOICES:
+        per = 50
+    session["per_page"] = per
+    pages = max(1, -(-total // per))
     page = min(page, pages)
     rows = con.execute(f"SELECT * FROM v_subscribers{w}{order_sql(sort, d)} LIMIT ? OFFSET ?",
-                       args + [PER_PAGE, (page - 1) * PER_PAGE]).fetchall()
-    return render_template("subscribers.html", rows=rows, total=total, page=page, pages=pages, em=em,
+                       args + [per, (page - 1) * per]).fetchall()
+    return render_template("subscribers.html", rows=rows, total=total, page=page, pages=pages, em=em, per=per, rows_choices=ROWS_CHOICES,
                            q=q, sid=sid, jam=jam, status=status, sort=sort, dir=d, jamaats=jamaat_list())
 
 
@@ -1194,7 +1210,7 @@ def report_jamaat():
     for r in rows:
         groups.setdefault(r["jamaat"] or "(No Jamaat)", []).append(r)
     return render_template("report_jamaat.html", groups=groups, jam=jam, status=status, sort=sort, dir=d,
-                           jamaats=jamaat_list(), total=len(rows))
+                           jamaats=jamaat_list(), total=len(rows), sel_jamaat=selected_jamaat_name(jam))
 
 
 @app.route("/reports/postal")
@@ -1295,7 +1311,8 @@ def report_expiry():
                              "expiry_report")
     return render_template("report_expiry.html", rows=rows, mode=mode, d_from=d_from, d_to=d_to, jam=jam,
                            jamaats=jamaat_list(), sort=sort, dir=d, pay_to=pay_to, sid=sid, q=q,
-                           total_amt=total_amt)
+                           total_amt=total_amt, sel_jamaat=selected_jamaat_name(jam),
+                           show_addr=bool(request.args.get("addr")))
 
 
 @app.route("/reports/yearly")
