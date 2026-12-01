@@ -1395,8 +1395,9 @@ IMPORT_SPECS = {
     "subscribers": {
         "label": "subscribers", "sheet": "Subscribers", "file": "subscribers_import_template",
         "cols": [("id", "ID"), ("local_id", "Local ID"), ("name", "Name"), ("father_name", "Father's Name"),
-                 ("jamaat", "Jama'at"), ("address", "Address"), ("mobile", "Mobile"), ("email", "E-mail"),
-                 ("by_hand", "Delivery"), ("active", "Active"), ("notes", "Notes")],
+                 ("jamaat", "Jama'at"), ("address", "Address"), ("mobile", "Mobile"), ("mobile2", "Mobile 2"), ("mobile3", "Mobile 3"),
+                 ("email", "E-mail"), ("by_hand", "Delivery"), ("active", "Active"), ("notes", "Notes")],
+        "optional": ("mobile2", "mobile3"),        # older templates without these two columns are still accepted
         "show": [("id", "ID"), ("local_id", "Local ID"), ("name", "Name"), ("jamaat", "Jama'at")],
         "info": [
             ("ID", "Optional", "Central subscriber ID. Leave empty to get the next free number. An ID already in the system is blocked.", "1301"),
@@ -1405,15 +1406,17 @@ IMPORT_SPECS = {
             ("Father's Name", "Optional", "", "Md. Rahim"),
             ("Jama'at", "REQUIRED", "Jama'at name, spelled as in the system.", "Dhaka"),
             ("Address", "Optional", "Full postal address.", "House 5, Road 3, Mirpur, Dhaka"),
-            ("Mobile", "Optional", "Keep the column as Text so the leading 0 stays.", "01711123456"),
+            ("Mobile", "Optional", "First (main) number - the only one shown in reports. Exactly 11 digits; a number abroad starts with + and the country code. Keep the column as Text so the leading 0 stays.", "01711123456"),
+            ("Mobile 2", "Optional", "Second number, same rules.", "01911123456"),
+            ("Mobile 3", "Optional", "Third number, same rules (abroad example: +447911123456).", "+447911123456"),
             ("E-mail", "Optional", "", "karim@example.com"),
             ("Delivery", "Optional", "Post or By hand (empty = Post).", "Post"),
             ("Active", "Optional", "Yes or No (empty = Yes).", "Yes"),
             ("Notes", "Optional", "", ""),
         ],
         "example": [[1301, "17", "Abdul Karim", "Md. Rahim", "Dhaka", "House 5, Road 3, Mirpur, Dhaka",
-                     "01711123456", "karim@example.com", "Post", "Yes", ""],
-                    ["", "", "Rahima Begum", "Abdul Hamid", "Comilla", "Comilla Sadar", "01811123456", "",
+                     "01711123456", "01911123456", "", "karim@example.com", "Post", "Yes", ""],
+                    ["", "", "Rahima Begum", "Abdul Hamid", "Comilla", "Comilla Sadar", "01811123456", "", "", "",
                      "By hand", "Yes", ""]],
         "rules": [
             "The file must contain all the columns of the template (any order). A missing column rejects the whole file.",
@@ -1520,7 +1523,7 @@ def parse_import_file(stream, kind):
                     k = wanted.get(_compact(cell))
                     if k and k not in m.values():
                         m[j] = k
-                missing = [h for k, h in spec["cols"] if k not in m.values()]
+                missing = [h for k, h in spec["cols"] if k not in m.values() and k not in spec.get("optional", ())]
                 if missing:
                     raise ImportProblem(
                         f"This file does not match the {spec['label']} template. Missing column(s): "
@@ -1574,8 +1577,15 @@ def process_subscribers(rows, commit=False):
             res["notes"].append(msg)
 
         name, jname, local_id = r["name"], r["jamaat"].strip(), r["local_id"]
-        father, mobile, email = r["father_name"], _clean_mobile(r["mobile"]), r["email"]
+        father, email = r["father_name"], r["email"]
         errs = []
+        mob = {}
+        for mk in ("mobile", "mobile2", "mobile3"):         # same rule as the web form: 11 digits, or +country code abroad
+            val, merr = check_mobile(_clean_mobile(r.get(mk, "")))
+            mob[mk] = val
+            if merr:
+                errs.append(merr)
+        mobile = mob["mobile"] or ""
         if not name:
             errs.append("Name is missing")
         if not jname:
@@ -1663,8 +1673,8 @@ def process_subscribers(rows, commit=False):
             email = ""
         if commit:
             vals = [local_id or None, name, father or None, get_or_create_jamaat(jname), r["address"] or None,
-                    mobile or None, email or None, by_hand, active, r["notes"] or None]
-            cols = "local_id,name,father_name,jamaat_id,address,mobile,email,by_hand,active,notes"
+                    mobile or None, mob["mobile2"], mob["mobile3"], email or None, by_hand, active, r["notes"] or None]
+            cols = "local_id,name,father_name,jamaat_id,address,mobile,mobile2,mobile3,email,by_hand,active,notes"
             if sid is not None:                      # keep the ID given in the file; otherwise the next free number
                 cols, vals = "id," + cols, [sid] + vals
             con.execute(f"INSERT INTO subscribers({cols}) VALUES ({','.join('?' * len(vals))})", vals)
@@ -1861,7 +1871,7 @@ def import_template(kind):
     ws = wb.active                                   # the FIRST sheet is the one that is read on upload
     ws.title = spec["sheet"]
     ws.append(heads)
-    widths = {"ID": 8, "Local ID": 11, "Name": 28, "Father's Name": 26, "Jama'at": 18, "Address": 40, "Mobile": 15,
+    widths = {"ID": 8, "Local ID": 11, "Name": 28, "Father's Name": 26, "Jama'at": 18, "Address": 40, "Mobile": 15, "Mobile 2": 15, "Mobile 3": 15,
               "E-mail": 26, "Delivery": 11, "Active": 9, "Notes": 26, "Receipt No": 13, "Book No": 11,
               "Payment Date": 15, "Amount": 10, "Valid Until": 14, "Note": 24}
     for i, h in enumerate(heads, start=1):
@@ -1869,7 +1879,7 @@ def import_template(kind):
         ws.cell(row=1, column=i).fill = green
         letter = ws.cell(row=1, column=i).column_letter
         ws.column_dimensions[letter].width = widths.get(h, 16)
-        if h in ("Local ID", "Mobile", "Receipt No", "Book No"):
+        if h in ("Local ID", "Mobile", "Mobile 2", "Mobile 3", "Receipt No", "Book No"):
             ws.column_dimensions[letter].number_format = "@"          # text: keeps leading zeros
         if h in ("Payment Date", "Valid Until"):
             ws.column_dimensions[letter].number_format = "DD-MM-YYYY"
@@ -1879,8 +1889,8 @@ def import_template(kind):
         dv2 = DataValidation(type="list", formula1='"Yes,No"', allow_blank=True)
         ws.add_data_validation(dv1)
         ws.add_data_validation(dv2)
-        dv1.add("I2:I2000")
-        dv2.add("J2:J2000")
+        dv1.add("K2:K2000")
+        dv2.add("L2:L2000")
     ex = wb.create_sheet("Example")                  # filled-in sample, NOT uploaded
     ex.append(heads)
     for row in spec["example"]:
