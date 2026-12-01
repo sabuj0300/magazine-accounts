@@ -13,6 +13,7 @@
      The file is accepted only if it has <b>all</b> these columns: <b>{{ spec.cols|map(attribute=1)|join(' | ') }}</b>.</p>
   <form method="post" enctype="multipart/form-data" class="bar">
     <input type="file" name="file" accept=".xlsx,.xlsm" required>
+    {% if kind=='subscribers' %}<label style="display:inline-flex;gap:6px;align-items:center;margin:0;font-weight:400"><input type="checkbox" name="update" value="1" style="width:auto"> <b>Update existing subscribers</b> (rows with an ID already in the system replace that subscriber's data; empty cells keep the old value)</label>{% endif %}
     <button class="btn">Check the file</button>
   </form>
   <p class="mut">Nothing is saved until you confirm on the next page. Up to 5000 rows and 5 MB.</p>
