@@ -70,6 +70,7 @@ textarea{width:100%}
 .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
 .mut{color:var(--mut)} .right{text-align:right} .bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
 .pager a{margin-right:6px} .grp td{background:var(--g2);font-weight:700}
+.em{color:var(--g);font-size:.9em;cursor:default}
 .bdg{background:#e0a100;color:#fff;border-radius:99px;padding:0 7px;font-size:11px;margin-left:4px}
 body.nomenu .layout{grid-template-columns:minmax(0,1fr)}body.nomenu aside.side{display:none}
 @media(max-width:860px){.layout{grid-template-columns:1fr}aside.side{order:-1;position:static;max-height:70vh}}
@@ -103,7 +104,7 @@ body.nomenu .layout{grid-template-columns:minmax(0,1fr)}body.nomenu aside.side{d
   <a href="{{ url_for('report_postal') }}" class="{{ 'on' if ep=='report_postal' }}">{{ ico('mail') }}<span>Postal addresses</span></a>
   <a href="{{ url_for('report_expiry') }}" class="{{ 'on' if ep=='report_expiry' }}">{{ ico('clock') }}<span>Expiry &amp; renewal</span></a>
   <a href="{{ url_for('report_yearly') }}" class="{{ 'on' if ep=='report_yearly' }}">{{ ico('calendar') }}<span>Yearly (Jul–Jun)</span></a>
-  {% if user.role in ('admin','viewer','manager') %}<a href="{{ url_for('pending_page') }}" class="{{ 'on' if ep in ('pending_page','pending_decide') }}">{{ ico('clock') }}<span>Pending approvals{% if pending_count %} <b class="bdg">{{ pending_count }}</b>{% endif %}</span></a>{% endif %}
+  {% if user.role in ('admin','viewer','manager','jamaat') %}<a href="{{ url_for('pending_page') }}" class="{{ 'on' if ep in ('pending_page','pending_decide') }}">{{ ico('clock') }}<span>Pending approvals{% if pending_count %} <b class="bdg">{{ pending_count }}</b>{% endif %}</span></a>{% endif %}
   <a href="{{ url_for('feedback_page') }}" class="{{ 'on' if ep in ('feedback_page','feedback_reply') }}">{{ ico('chat') }}<span>Suggestions &amp; problems{% if new_feedback %} <b class="bdg">{{ new_feedback }}</b>{% endif %}</span></a>
   {% if is_admin and can_edit %}<h4>Admin</h4>
   <a href="{{ url_for('emails_page') }}" class="{{ 'on' if ep in ('emails_page','emails_send') }}">{{ ico('send') }}<span>Send e-mails</span></a>

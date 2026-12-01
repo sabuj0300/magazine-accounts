@@ -21,12 +21,17 @@
 <div class="row">
   <div><label>Payment date *</label><input type="date" name="paid_date" id="paid" value="{{ p.paid_date }}" required></div>
   <div><label>Amount (Taka) *</label><input name="amount" id="amt" value="{{ p.amount }}" required></div>
-  <div><label>Receipt no</label><input name="receipt_no" value="{{ p.receipt_no or '' }}"></div>
-  <div><label>Book no</label><input name="book_no" value="{{ p.book_no or '' }}"></div>
+  <div><label>Receipt no *</label><input name="receipt_no" value="{{ p.receipt_no or '' }}" {{ 'required' if not (edit and not p.receipt_no) }}></div>
+  <div><label>Book no *</label><input name="book_no" value="{{ p.book_no or '' }}" {{ 'required' if not (edit and not p.book_no) }}></div>
   <div><label>Subscription valid until *</label><input type="date" name="expiry_date" id="exp" value="{{ p.expiry_date or '' }}" required>
     <div class="mut" style="font-size:12px" id="hint">Filled automatically with the last date of the running financial year (30 June); changing the amount re-calculates it. You can change it.</div></div>
 </div>
 <p><label>Note</label><input name="note" value="{{ p.note or '' }}" style="width:100%"></p>
+{% if dup %}<div class="flash danger" style="display:block">
+  <b>This receipt no is already used by another payment.</b> It must be unique. If it really has to be repeated, the Super admin must approve it:
+  <div style="margin-top:8px">{% if is_superadmin %}<button class="btn" name="dup_action" value="allow" onclick="return confirm('Save this payment with a duplicate receipt no?')">Save anyway (Super admin)</button>
+  {% elif not edit %}<button class="btn" name="dup_action" value="request">Send request to the Super admin</button>
+  {% else %}<span class="mut">Change the receipt no, or ask the Super admin to edit this payment.</span>{% endif %}</div></div>{% endif %}
 {% if request_mode %}<p class="flash warning">You are a Manager: saving sends a <b>request</b>. The payment changes only after the Admin or the Author approves it.</p>{% endif %}
 <button class="btn">{{ 'Send request for approval' if request_mode else 'Save payment' }}</button>
 <a class="btn sec" href="{{ url_for('subscriber_view', sid=s.id) }}">Cancel</a>

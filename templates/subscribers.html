@@ -12,6 +12,7 @@
   {% endif %}
   <div><label>Status</label><select name="status"><option value="">All</option>
     {% for s in ['Valid','Expired','No payment','Inactive'] %}<option {{ 'selected' if status==s }}>{{ s }}</option>{% endfor %}</select></div>
+  <div><label>E-mail</label><select name="em"><option value="">All</option><option value="yes" {{ 'selected' if em=='yes' }}>Has e-mail ✉</option><option value="no" {{ 'selected' if em=='no' }}>No e-mail</option></select></div>
   {{ sort_select(sort, dir) }}
   <button class="btn">Apply</button> <a class="btn sec" href="{{ url_for('subscribers') }}">Reset</a>
   {% if can_edit %}<a class="btn" href="{{ url_for('subscriber_new') }}">+ New subscriber</a>{% endif %}
@@ -24,14 +25,23 @@
 <th><a href="{{ sort_url('jamaat') }}">Jama'at{{ sort_mark('jamaat') }}</a></th><th class="s">Mobile</th><th class="s">Delivery</th>
 <th><a href="{{ sort_url('expiry') }}">Expiry{{ sort_mark('expiry') }}</a></th><th>Status</th><th></th></tr>
 {% for r in rows %}
-<tr><td class="s">{{ r.id }}</td><td class="s">{{ r.local_id or '' }}</td><td><a href="{{ url_for('subscriber_view', sid=r.id) }}">{{ r.name }}</a></td>
+<tr><td class="s">{{ r.id }}</td><td class="s">{{ r.local_id or '' }}</td><td><a href="{{ url_for('subscriber_view', sid=r.id) }}">{{ r.name }}</a>{% if r.email %} <span class="em" title="E-mail: {{ r.email }}">✉</span>{% endif %}</td>
 <td>{{ r.father_name or '' }}</td><td>{{ r.jamaat or '' }}</td><td class="s">{{ r.mobile or '' }}{% if r.mobile2 %}<br>{{ r.mobile2 }}{% endif %}{% if r.mobile3 %}<br>{{ r.mobile3 }}{% endif %}</td>
 <td class="s">{{ 'By hand' if r.by_hand else 'Post' }}</td><td class="s">{{ r.expiry|dmy }}</td>
 <td><span class="tag {{ r.status }}">{{ r.status }}</span></td>
 <td>{% if can_pay %}<a class="btn sm" href="{{ url_for('payment_new', sid=r.id) }}">+ Payment</a>{% elif can_edit %}<a class="btn sm sec" href="{{ url_for('subscriber_edit', sid=r.id) }}">Edit</a>{% endif %}</td></tr>
 {% else %}<tr><td colspan="10" class="mut">No subscribers found.</td></tr>{% endfor %}
 </table></div>
-<p class="pager">Page {{ page }} of {{ pages }} —
-{% if page>1 %}<a href="{{ page_url(page-1) }}">‹ Prev</a>{% endif %}
-{% if page<pages %}<a href="{{ page_url(page+1) }}">Next ›</a>{% endif %}</p>
+<div class="pager bar" style="margin-top:10px">
+  {% if page>1 %}<a class="btn sm sec" href="{{ page_url(1) }}">« First</a><a class="btn sm sec" href="{{ page_url(page-1) }}">‹ Previous</a>
+  {% else %}<span class="btn sm sec" style="opacity:.4">« First</span><span class="btn sm sec" style="opacity:.4">‹ Previous</span>{% endif %}
+  <b>Page {{ page }} of {{ pages }}</b>
+  {% if page<pages %}<a class="btn sm sec" href="{{ page_url(page+1) }}">Next ›</a><a class="btn sm sec" href="{{ page_url(pages) }}">Last »</a>
+  {% else %}<span class="btn sm sec" style="opacity:.4">Next ›</span><span class="btn sm sec" style="opacity:.4">Last »</span>{% endif %}
+  <form method="get" style="display:flex;gap:6px;align-items:center;margin:0">
+    {% for k, v in request.args.items() if k != 'page' %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+    <label style="margin:0">Go to page</label><input type="number" name="page" min="1" max="{{ pages }}" value="{{ page }}" style="width:80px" required>
+    <button class="btn sm">Go</button></form>
+  <span class="mut">✉ = has an e-mail address</span>
+</div>
 {% endblock %}
