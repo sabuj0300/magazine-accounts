@@ -419,6 +419,19 @@ def selected_jamaat_name(jam):
     return ""
 
 
+def jamaat_stats(jam):
+    """(expired, total) subscribers of the chosen Jama'at - for the 4th line of the printed header."""
+    if jam == "none":
+        cond, a = "jamaat_id IS NULL", ()
+    elif jam and str(jam).isdigit():
+        cond, a = "jamaat_id=?", (int(jam),)
+    else:
+        return None
+    r = db.get_db().execute(f"SELECT COUNT(*) AS t, SUM(CASE WHEN status='Expired' THEN 1 ELSE 0 END) AS e "
+                            f"FROM v_subscribers WHERE {cond}", a).fetchone()
+    return {"exp": int(r["e"] or 0), "tot": int(r["t"] or 0)}
+
+
 def jamaat_list():
     if not is_admin():
         return db.get_db().execute("SELECT id, name FROM jamaats WHERE id=?",
@@ -745,8 +758,8 @@ def subscribers():
 def _sub_form_data(existing=None):
     f = request.form
     d = dict(
-        name=f.get("name", "").strip(), local_id=f.get("local_id", "").strip() or None,
-        father_name=f.get("father_name", "").strip() or None,
+        name=tidy_name(f.get("name", "")), local_id=f.get("local_id", "").strip() or None,
+        father_name=tidy_name(f.get("father_name", "")) or None,
         address=f.get("address", "").strip() or None, mobile=f.get("mobile", "").strip() or None,
         mobile2=f.get("mobile2", "").strip() or None, mobile3=f.get("mobile3", "").strip() or None,
         email=f.get("email", "").strip() or None, by_hand=1 if f.get("by_hand") else 0,
@@ -805,22 +818,33 @@ def clean_mobiles(d, old=None):
     return None
 
 
+def tidy_name(v):
+    """'tare  ahmad.sabuj' -> 'Tare Ahmad. Sabuj': every word starts with a capital, the rest is small,
+    and a space follows every full stop."""
+    v = re.sub(r"\.(?=[^\s.])", ". ", v or "")
+    v = " ".join(v.split())
+    def word(w):
+        return re.sub(r"[^\W\d_]+", lambda m: m.group(0)[:1].upper() + m.group(0)[1:].lower(), w)
+    return " ".join(word(w) for w in v.split(" "))
+
+
 def _mob_key(m):
     d = re.sub(r"\D", "", m or "")
     return d[-10:] if len(d) >= 10 else d          # +8801712345678 and 01712345678 are the same number
 
 
-def duplicate_member(name, mobile, exclude=None):
-    """Another subscriber with the same name AND the same mobile number (in any Jama'at), or None."""
-    key = _mob_key(mobile)
+def duplicate_member(name, mobile, exclude=None, others=()):
+    """Another subscriber with the same name AND a shared mobile number (any of the 3 numbers on either side,
+    in any Jama'at), or None."""
+    keys = {k for k in (_mob_key(m) for m in (mobile, *others)) if len(k) >= 6}
     name = " ".join((name or "").split())
-    if not name or len(key) < 6:
+    if not name or not keys:
         return None
     for c in db.get_db().execute(
-            """SELECT s.id, s.name, s.mobile, j.name AS jamaat FROM subscribers s
+            """SELECT s.id, s.name, s.mobile, s.mobile2, s.mobile3, j.name AS jamaat FROM subscribers s
                LEFT JOIN jamaats j ON j.id=s.jamaat_id WHERE lower(s.name)=lower(?) AND s.id IS NOT ?""",
             (name, exclude)).fetchall():
-        if _mob_key(c["mobile"]) == key:
+        if keys & {_mob_key(c[k]) for k in ("mobile", "mobile2", "mobile3")}:
             return c
     return None
 
@@ -853,7 +877,7 @@ def subscriber_new():
             err = "Name is required."
         else:
             mob_err = clean_mobiles(dict(d)) if d["mobile"] else None
-            dup = duplicate_member(d["name"], d["mobile"])
+            dup = duplicate_member(d["name"], d["mobile"], others=(d["mobile2"], d["mobile3"]))
             c = local_id_conflict(d["jamaat_id"], d["local_id"])
             if dup:
                 err = dup_message(dup)
@@ -901,7 +925,7 @@ def subscriber_edit(sid):
         else:
             c = local_id_conflict(d["jamaat_id"], d["local_id"], exclude=sid)
             mob_err = clean_mobiles(d, old=s)
-            dup = duplicate_member(d["name"], d["mobile"], exclude=sid)
+            dup = duplicate_member(d["name"], d["mobile"], exclude=sid, others=(d["mobile2"], d["mobile3"]))
             if mob_err:
                 err = mob_err
             elif dup:
@@ -1210,7 +1234,7 @@ def report_jamaat():
     for r in rows:
         groups.setdefault(r["jamaat"] or "(No Jamaat)", []).append(r)
     return render_template("report_jamaat.html", groups=groups, jam=jam, status=status, sort=sort, dir=d,
-                           jamaats=jamaat_list(), total=len(rows), sel_jamaat=selected_jamaat_name(jam))
+                           jamaats=jamaat_list(), total=len(rows), sel_jamaat=selected_jamaat_name(jam), sel_stats=jamaat_stats(jam))
 
 
 @app.route("/reports/postal")
@@ -1311,7 +1335,7 @@ def report_expiry():
                              "expiry_report")
     return render_template("report_expiry.html", rows=rows, mode=mode, d_from=d_from, d_to=d_to, jam=jam,
                            jamaats=jamaat_list(), sort=sort, dir=d, pay_to=pay_to, sid=sid, q=q,
-                           total_amt=total_amt, sel_jamaat=selected_jamaat_name(jam),
+                           total_amt=total_amt, sel_jamaat=selected_jamaat_name(jam), sel_stats=jamaat_stats(jam),
                            show_addr=bool(request.args.get("addr")))
 
 
@@ -1579,8 +1603,8 @@ def process_subscribers(rows, commit=False, update=False):
             res["warn"] = True
             res["notes"].append(msg)
 
-        name, jname, local_id = r["name"], r["jamaat"].strip(), r["local_id"]
-        father, email = r["father_name"], r["email"]
+        name, jname, local_id = tidy_name(r["name"]), r["jamaat"].strip(), r["local_id"]
+        father, email = tidy_name(r["father_name"]), r["email"]
         errs = []
         mob = {}
         for mk in ("mobile", "mobile2", "mobile3"):         # same rule as the web form: 11 digits, or +country code abroad
@@ -2175,6 +2199,8 @@ def _change_detail(ep, resp):
         if b:
             for k in ("name", "local_id", "father_name", "address", "mobile", "mobile2", "mobile3", "email", "notes"):
                 old, new = (b[k] or ""), f.get(k, "").strip()
+                if k in ("name", "father_name"):
+                    new = tidy_name(new)
                 if old != new:
                     out.append(f"{k}: '{_short(old)}' → '{_short(new)}'")
             if "jamaat_name" in f and (b["jamaat"] or "") != f.get("jamaat_name", "").strip():
