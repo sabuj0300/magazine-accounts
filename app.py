@@ -706,6 +706,10 @@ def dashboard():
 def subscribers():
     q = request.args.get("q", "").strip()
     sid = request.args.get("sid", "").strip()
+    if sid.isdigit():                                  # an exact ID opens that subscriber's page directly
+        hit = db.get_db().execute("SELECT id, jamaat_id FROM subscribers WHERE id=?", (int(sid),)).fetchone()
+        if hit and (is_admin() or hit["jamaat_id"] == g.user["jamaat_id"]):
+            return redirect(url_for("subscriber_view", sid=hit["id"]))
     jam = jam_filter_value()
     status = request.args.get("status", "")
     em = request.args.get("em", "")
