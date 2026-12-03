@@ -1,6 +1,17 @@
 {% extends "base.html" %}
 {% block title %}{{ s.name }}{% endblock %}
 {% block body %}
+<style>.snav{position:sticky;top:0;z-index:20;background:#eef3f0;border:1px solid #cfd8d2;border-radius:8px;padding:6px 10px;margin:0 0 10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.snav form{display:flex;gap:6px;align-items:center;margin:0 0 0 auto}.snav input{width:90px}.snav .off{opacity:.4;pointer-events:none}</style>
+<div class="snav noprint">
+  <a class="btn sm sec {{ 'off' if not nav.prev }}" href="{{ url_for('subscriber_view', sid=nav.first) }}">« First</a>
+  <a class="btn sm sec {{ 'off' if not nav.prev }}" href="{{ url_for('subscriber_view', sid=nav.prev or s.id) }}">‹ Previous</a>
+  <b style="margin:0 6px">Record {{ nav.pos }} of {{ nav.n }}</b>
+  <a class="btn sm sec {{ 'off' if not nav.next }}" href="{{ url_for('subscriber_view', sid=nav.next or s.id) }}">Next ›</a>
+  <a class="btn sm sec {{ 'off' if not nav.next }}" href="{{ url_for('subscriber_view', sid=nav.last) }}">Last »</a>
+  <form action="{{ url_for('subscriber_go') }}" method="get"><label style="margin:0">Go to ID</label>
+    <input name="id" inputmode="numeric" pattern="[0-9]*" placeholder="ID" required><button class="btn sm">Go</button></form>
+</div>
 {% include "_printhead.html" %}
 <div class="printsub"><span style="font-size:17pt;font-weight:800">{{ s.name }}</span> &nbsp;&nbsp; <b>ID: {{ s.id }}</b><br>
 Subscription valid until: <b>{{ s.expiry|dmy or '—' }}</b></div>

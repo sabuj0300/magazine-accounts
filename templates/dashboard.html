@@ -11,17 +11,23 @@
   <div class="stat"><b>৳ {{ fy_total.s|money }}</b><span>Collected FY {{ fy_label(fy) }} ({{ fy_total.n }} payments)</span></div>
 </div>
 
-<h2>Find a subscriber</h2>
-<div style="display:flex;gap:28px;flex-wrap:wrap;align-items:end">
-<form class="filters" action="{{ url_for('subscribers') }}">
-  <div><input name="sid" size="14" inputmode="numeric" pattern="[0-9]*" placeholder="Find by ID only"></div>
-  <button class="btn">Go to ID</button>
-</form>
-<form class="filters" action="{{ url_for('subscribers') }}">
-  <div><input name="q" placeholder="Name, ID, Local ID, mobile, address…" size="36" autofocus></div>
-  <button class="btn">Search</button>
-</form>
+{% macro bars(items, cls) %}
+{% for i in items %}<div class="pf"><span class="pn" title="{{ i.name }}">{{ loop.index }}. {{ i.name }}</span>
+  <span class="pt"><span class="pb {{ cls }}" style="width:{{ i.pct }}%"></span></span>
+  <span class="pv"><b>{{ i.pct|round(0)|int }}%</b> <small>{{ i.valid }}/{{ i.total }}</small></span></div>
+{% else %}<p class="mut">No data yet.</p>{% endfor %}
+{% endmacro %}
+{% if is_admin %}
+<style>.pf{display:grid;grid-template-columns:minmax(120px,1.2fr) 2fr 86px;gap:8px;align-items:center;margin:5px 0;font-size:13.5px}
+.pn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pt{background:#e9eeeb;border-radius:5px;height:16px;overflow:hidden}
+.pb{display:block;height:100%;border-radius:5px;min-width:2px}.pb.g{background:#2e8b57}.pb.r{background:#c0392b}.pv small{color:var(--mut)}
+.pcols{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:16px;margin-bottom:8px}</style>
+<h2>Jama'at payment performance <span class="mut" style="font-size:13px;font-weight:400">— share of active subscribers whose subscription is still valid (valid / total){% if perf_min>1 %}; Jama'ats with at least {{ perf_min }} subscribers{% endif %}</span></h2>
+<div class="pcols">
+  <div class="card"><b style="color:#2e8b57">▲ 10 best Jama'ats</b>{{ bars(best,'g') }}</div>
+  <div class="card"><b style="color:#c0392b">▼ 10 weakest Jama'ats</b>{{ bars(worst,'r') }}</div>
 </div>
+{% endif %}
 
 <h2>Latest payments</h2>
 <div class="wrap"><table>

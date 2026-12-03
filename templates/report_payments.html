@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% from "_macros.html" import sort_select with context %}
+{% block title %}Payment history{% endblock %}
+{% block body %}
+{% include "_printhead.html" %}
+<h1>Payment history <span class="mut" style="font-size:15px">— {{ n }} payments, ৳ {{ amount|money }}</span></h1>
+<form class="filters noprint">
+  <div><label>From</label><input type="date" name="pf" value="{{ pf }}"></div>
+  <div><label>To</label><input type="date" name="pt" value="{{ pt }}"></div>
+  {% if is_admin %}<div><label>Jama'at</label><select name="jamaat"><option value="">All</option><option value="none" {{ 'selected' if jam=='none' }}>(No Jama'at)</option>
+    {% for j in jamaats %}<option value="{{ j.id }}" {{ 'selected' if jam==j.id|string }}>{{ j.name }}</option>{% endfor %}</select></div>{% endif %}
+  <div><label>Order</label><select name="order">
+    <option value="added" {{ 'selected' if order=='added' }}>Latest added in the system</option>
+    <option value="date" {{ 'selected' if order=='date' }}>Payment date (newest first)</option></select></div>
+  <button class="btn">Search</button> <a class="btn sec" href="{{ url_for('report_payments') }}">Reset</a>
+  <a class="btn sec" href="{{ url_for('report_payments', format='xlsx', **qs) }}">Download (Excel)</a>
+  {% include "_printbtns.html" %}
+</form>
+<div class="wrap"><table class="printfit">
+<tr><th class="s">Entry no</th><th class="s">Entered on</th><th class="s">Payment date</th><th>Receipt</th><th>Book</th><th>ID</th><th>Name</th><th>Jama'at</th><th class="n">Amount</th><th class="s">Valid until</th></tr>
+{% for p in rows %}<tr><td class="s">{{ p.id }}</td><td class="s">{{ (p.created_at or '')|string|truncate(16, True, '') }}</td><td class="s">{{ p.paid_date|dmy }}</td><td>{{ p.receipt_no or '' }}</td><td>{{ p.book_no or '' }}</td><td>{{ p.subscriber_id }}</td>
+<td><a href="{{ url_for('subscriber_view', sid=p.subscriber_id) }}">{{ p.name }}</a></td><td>{{ p.jamaat }}</td><td class="n">{{ p.amount|money }}</td><td class="s">{{ p.expiry_date|dmy }}</td></tr>
+{% else %}<tr><td colspan="10" class="mut">No payments found.</td></tr>{% endfor %}
+</table></div>
+<div class="pager bar noprint" style="margin-top:10px">
+  {% if page>1 %}<a class="btn sm sec" href="{{ page_url(1) }}">« First</a><a class="btn sm sec" href="{{ page_url(page-1) }}">‹ Previous</a>
+  {% else %}<span class="btn sm sec" style="opacity:.4">« First</span><span class="btn sm sec" style="opacity:.4">‹ Previous</span>{% endif %}
+  <b>Page {{ page }} of {{ pages }}</b>
+  {% if page<pages %}<a class="btn sm sec" href="{{ page_url(page+1) }}">Next ›</a><a class="btn sm sec" href="{{ page_url(pages) }}">Last »</a>
+  {% else %}<span class="btn sm sec" style="opacity:.4">Next ›</span><span class="btn sm sec" style="opacity:.4">Last »</span>{% endif %}
+  <form method="get" style="display:flex;gap:6px;align-items:center;margin:0">
+    {% for k, v in request.args.items() if k != 'page' %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+    <label style="margin:0">Go to page</label><input type="number" name="page" min="1" max="{{ pages }}" value="{{ page }}" style="width:80px" required><button class="btn sm">Go</button></form>
+  <form method="get" style="display:flex;gap:6px;align-items:center;margin:0">
+    {% for k, v in request.args.items() if k not in ('page','per') %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+    <label style="margin:0">Rows per page</label><select name="per" onchange="this.form.submit()">{% for c in rows_choices %}<option {{ 'selected' if c|int==per }}>{{ c }}</option>{% endfor %}</select></form>
+</div>
+{% endblock %}
