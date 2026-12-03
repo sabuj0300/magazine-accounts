@@ -987,6 +987,40 @@ def _nav_ids(sid):
     return {"first": first, "last": last, "prev": prev, "next": nxt, "pos": pos, "n": n}
 
 
+def _missing_ids(con):
+    """IDs between 1 and the biggest subscriber ID that no subscriber record uses."""
+    have = [r[0] for r in con.execute("SELECT id FROM subscribers ORDER BY id").fetchall()]
+    if not have:
+        return []
+    seen = set(have)
+    return [i for i in range(1, have[-1] + 1) if i not in seen]
+
+
+@app.route("/subscribers/id-gaps", methods=["GET", "POST"])
+@superadmin_required
+def id_gaps():
+    """Super admin: list the unused IDs and fill each with a blank, inactive record, so that
+    the number of records equals the last ID (serial no = ID)."""
+    con = db.get_db()
+    missing = _missing_ids(con)
+    if request.method == "POST":
+        if not missing:
+            flash("There are no gaps.", "warning")
+            return redirect(url_for("id_gaps"))
+        for i in missing:
+            con.execute("INSERT INTO subscribers(id, name, by_hand, active, notes) VALUES (?, '', 0, 0, ?)",
+                        (i, "Blank record created to fill the ID gap"))
+        con.commit()
+        db.sync_sequences(con)
+        con.commit()
+        g.log_label = f"Filled {len(missing)} ID gap(s): " + ", ".join(map(str, missing[:30]))
+        flash(f"{len(missing)} blank records created: " + ", ".join(map(str, missing)), "success")
+        return redirect(url_for("id_gaps"))
+    total = con.execute("SELECT COUNT(*) FROM subscribers").fetchone()[0]
+    last = con.execute("SELECT MAX(id) FROM subscribers").fetchone()[0] or 0
+    return render_template("id_gaps.html", missing=missing, total=total, last=last)
+
+
 @app.route("/subscriber")
 @login_required
 def subscriber_first():
@@ -2232,7 +2266,7 @@ ACCESS_ACTIONS = ("Login", "Failed login", "Logout")
 CHANGE_LABELS = {
     "subscriber_new": "Added subscriber", "subscriber_edit": "Edited subscriber",
     "payment_new": "Added payment", "payment_edit": "Edited payment", "payment_delete": "Deleted payment",
-    "import_confirm": "Imported data", "jamaats_page": "Added Jama'at", "jamaat_rename": "Updated Jama'at",
+    "import_confirm": "Imported data", "id_gaps": "Filled ID gaps", "jamaats_page": "Added Jama'at", "jamaat_rename": "Updated Jama'at",
     "users_page": "Created user", "user_password": "Reset a user's password", "user_signout": "Signed a user out", "user_unlock": "Unlocked a user",
     "user_delete": "Deleted user", "account_password": "Changed own password", "backup_run": "Ran backup",
     "feedback_page": "Sent a suggestion/problem", "feedback_reply": "Replied to a suggestion/problem",
