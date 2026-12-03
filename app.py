@@ -979,7 +979,8 @@ def _nav_ids(sid):
     ws = (" WHERE " + " AND ".join(w)) if w else ""
     wa = (" AND " + " AND ".join(w)) if w else ""
     con = db.get_db()
-    first, last, n = con.execute(f"SELECT MIN(id), MAX(id), COUNT(*) FROM subscribers{ws}", a).fetchone()
+    r = con.execute(f"SELECT MIN(id) AS lo, MAX(id) AS hi, COUNT(*) AS n FROM subscribers{ws}", a).fetchone()
+    first, last, n = r["lo"], r["hi"], r["n"]
     prev = con.execute(f"SELECT MAX(id) FROM subscribers WHERE id<?{wa}", [sid] + a).fetchone()[0]
     nxt = con.execute(f"SELECT MIN(id) FROM subscribers WHERE id>?{wa}", [sid] + a).fetchone()[0]
     pos = con.execute(f"SELECT COUNT(*) FROM subscribers WHERE id<=?{wa}", [sid] + a).fetchone()[0]
@@ -1483,8 +1484,8 @@ def report_payments():
     ob = "p.id DESC" if order == "added" else "p.paid_date DESC, p.id DESC"
     base = f"""FROM payments p JOIN subscribers s ON s.id=p.subscriber_id
                LEFT JOIN jamaats j ON j.id=s.jamaat_id{ws}"""
-    tot = con.execute(f"SELECT COUNT(*), COALESCE(SUM(p.amount),0) {base}", args).fetchone()
-    n, amount = tot[0], tot[1]
+    tot = con.execute(f"SELECT COUNT(*) AS n, COALESCE(SUM(p.amount),0) AS amt {base}", args).fetchone()
+    n, amount = tot["n"], tot["amt"]
     cols = "p.*, s.name, s.local_id, COALESCE(j.name,'') jamaat"
     if request.args.get("format") == "xlsx":
         rows = con.execute(f"SELECT {cols} {base} ORDER BY {ob}", args).fetchall()
