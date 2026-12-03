@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}ID gaps{% endblock %}
+{% block body %}
+<h1>ID gaps <span class="mut" style="font-size:15px">(Super admin)</span></h1>
+<div class="grid">
+  <div class="stat"><b>{{ total }}</b><span>Subscriber records</span></div>
+  <div class="stat"><b>{{ last }}</b><span>Last ID</span></div>
+  <div class="stat"><b>{{ missing|length }}</b><span>Missing IDs</span></div>
+</div>
+{% if missing %}
+<div class="card" style="margin-top:14px">
+  <p><b>Missing IDs:</b> {{ missing|join(', ') }}</p>
+  <p class="mut">Each missing ID will get a blank record (empty name, Inactive, no Jama'at) so that the number of records equals the last ID.
+  You can fill in the real details later with "Edit personal details". Blank records are counted in "Total subscribers" as Inactive.</p>
+  <form method="post" onsubmit="return confirm('Create {{ missing|length }} blank records?')">
+    <button class="btn">Create {{ missing|length }} blank record{{ 's' if missing|length>1 }}</button>
+    <a class="btn sec" href="{{ url_for('subscribers') }}">Cancel</a>
+  </form>
+</div>
+{% else %}
+<p class="card" style="margin-top:14px">No gaps: records are numbered 1 to {{ last }} without a break.</p>
+{% endif %}
+{% endblock %}

@@ -17,6 +17,7 @@
   <button class="btn">Apply</button> <a class="btn sec" href="{{ url_for('subscribers') }}">Reset</a>
   {% if can_edit %}<a class="btn" href="{{ url_for('subscriber_new') }}">+ New subscriber</a>{% endif %}
   {% if is_admin and can_edit %}<a class="btn sec" href="{{ url_for('import_page', kind='subscribers') }}">Import Excel</a>{% endif %}
+  {% if user.role=='admin' %}<a class="btn sec" href="{{ url_for('id_gaps') }}">ID gaps</a>{% endif %}
 </form>
 <div class="wrap"><table class="fit">
 <tr><th class="s"><a href="{{ sort_url('id') }}">ID{{ sort_mark('id') }}</a></th>

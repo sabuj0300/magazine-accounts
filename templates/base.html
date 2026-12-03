@@ -103,7 +103,7 @@ body.nomenu aside.side:not(:hover):not(:focus-within) a{position:relative}
 {% if user %}
 <header class="top noprint">
   <button type="button" class="tbtn sq" id="menuToggle" title="Show / hide menu" aria-label="Show or hide menu">{{ ico('menu') }}</button>
-  <span class="brand">The Ahmadi</span>
+  <a class="brand" href="{{ url_for('dashboard') }}" title="Go to Dashboard" style="color:inherit;text-decoration:none">The Ahmadi</a>
   <span class="sp"></span>
   <details class="um" id="userMenu">
     <summary class="tbtn">{{ ico('user') }}<span>{{ user.username }}</span>{{ ico('chev') }}</summary>
