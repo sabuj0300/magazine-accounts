@@ -669,6 +669,27 @@ def user_delete(uid):
 
 
 # ------------------------------------------------------------------ dashboard
+PERF_MIN_SUBS = 5     # a Jama'at needs at least this many active subscribers to be ranked
+
+
+def jamaat_performance(con, top=10):
+    """Payment performance of each Jama'at = share of its active (non-inactive) subscribers whose
+    subscription is still valid.  Returns (best, worst, minimum_used); each item is a dict."""
+    rows = con.execute("""SELECT COALESCE(jamaat,'(No Jama''at)') name,
+                                 SUM(CASE WHEN status='Valid' THEN 1 ELSE 0 END) valid,
+                                 COUNT(*) total
+                          FROM v_subscribers WHERE status<>'Inactive' GROUP BY COALESCE(jamaat,'(No Jama''at)')""").fetchall()
+    items = [{"name": r["name"], "valid": r["valid"] or 0, "total": r["total"],
+              "pct": round(100.0 * (r["valid"] or 0) / r["total"], 1)} for r in rows if r["total"]]
+    mn = PERF_MIN_SUBS
+    ranked = [i for i in items if i["total"] >= mn]
+    if len(ranked) < 2:                      # small database: rank everybody
+        ranked, mn = items, 1
+    best = sorted(ranked, key=lambda i: (-i["pct"], -i["total"], i["name"]))[:top]
+    worst = sorted(ranked, key=lambda i: (i["pct"], -i["total"], i["name"]))[:top]
+    return best, worst, mn
+
+
 @app.route("/")
 @login_required
 def dashboard():
@@ -696,8 +717,9 @@ def dashboard():
         f"""SELECT p.*, s.name, s.local_id, j.name AS jamaat FROM payments p
             JOIN subscribers s ON s.id=p.subscriber_id LEFT JOIN jamaats j ON j.id=s.jamaat_id
             WHERE 1=1{sc} ORDER BY p.paid_date DESC, p.id DESC LIMIT 10""", sa).fetchall()
+    best, worst, perf_min = jamaat_performance(con) if is_admin() else ([], [], 0)
     return render_template("dashboard.html", counts=counts, total_all=sum(counts.values()), in30=in30, fy=y, fy_total=fy_total,
-                           recent=recent)
+                           recent=recent, best=best, worst=worst, perf_min=perf_min)
 
 
 # ------------------------------------------------------------------ subscribers
@@ -950,6 +972,47 @@ def subscriber_edit(sid):
     return render_template("subscriber_form.html", s=s, jamaats=jamaat_list(), new=False)
 
 
+def _nav_ids(sid):
+    """First / previous / next / last subscriber ID (ordered by ID, inside the user's scope) + position."""
+    w, a = [], []
+    scope(w, a)
+    ws = (" WHERE " + " AND ".join(w)) if w else ""
+    wa = (" AND " + " AND ".join(w)) if w else ""
+    con = db.get_db()
+    first, last, n = con.execute(f"SELECT MIN(id), MAX(id), COUNT(*) FROM subscribers{ws}", a).fetchone()
+    prev = con.execute(f"SELECT MAX(id) FROM subscribers WHERE id<?{wa}", [sid] + a).fetchone()[0]
+    nxt = con.execute(f"SELECT MIN(id) FROM subscribers WHERE id>?{wa}", [sid] + a).fetchone()[0]
+    pos = con.execute(f"SELECT COUNT(*) FROM subscribers WHERE id<=?{wa}", [sid] + a).fetchone()[0]
+    return {"first": first, "last": last, "prev": prev, "next": nxt, "pos": pos, "n": n}
+
+
+@app.route("/subscriber")
+@login_required
+def subscriber_first():
+    """Menu item 'Individual subscriber': opens the first record."""
+    w, a = [], []
+    scope(w, a)
+    r = db.get_db().execute("SELECT MIN(id) FROM subscribers" + ((" WHERE " + " AND ".join(w)) if w else ""), a).fetchone()[0]
+    if not r:
+        flash("There are no subscribers yet.", "warning")
+        return redirect(url_for("subscribers"))
+    return redirect(url_for("subscriber_view", sid=r))
+
+
+@app.route("/subscriber/go")
+@login_required
+def subscriber_go():
+    """Go to a subscriber by ID only (stays on the current page when the ID does not exist)."""
+    raw = request.args.get("id", "").strip()
+    if raw.isdigit():
+        hit = db.get_db().execute("SELECT id, jamaat_id FROM subscribers WHERE id=?", (int(raw),)).fetchone()
+        if hit and (is_admin() or hit["jamaat_id"] == g.user["jamaat_id"]):
+            return redirect(url_for("subscriber_view", sid=hit["id"]))
+    flash(f"No subscriber with ID '{raw}'.", "danger")
+    ref = request.referrer
+    return redirect(ref if ref and "/subscribers/" in ref else url_for("subscriber_first"))
+
+
 @app.route("/subscribers/<int:sid>")
 @login_required
 def subscriber_view(sid):
@@ -964,7 +1027,8 @@ def subscriber_view(sid):
     last_mail = con.execute("SELECT MAX(ts) FROM email_log WHERE subscriber_id=? AND ok=1", (sid,)).fetchone()[0]
     exp = parse_date((s["expiry"] or "")[:10])
     overdue = (today() - exp).days if exp and exp < today() else 0
-    return render_template("subscriber_view.html", s=s, pays=pays, n_pays=len(allp), show_all=show_all,
+    nav = _nav_ids(sid)
+    return render_template("subscriber_view.html", s=s, nav=nav, pays=pays, n_pays=len(allp), show_all=show_all,
                            pending_ids=pending_ids, last_mail=last_mail,
                            due=pay_options(s["expiry"]), overdue=overdue)
 
@@ -1371,27 +1435,6 @@ def report_yearly():
         f"""SELECT p.*, s.name, s.local_id, COALESCE(j.name,'') jamaat FROM payments p
             JOIN subscribers s ON s.id=p.subscriber_id LEFT JOIN jamaats j ON j.id=s.jamaat_id
             WHERE p.paid_date BETWEEN ? AND ?{sc} ORDER BY p.paid_date, p.id""", [a, b] + sa).fetchall()
-    pf, pt = parse_date(request.args.get("pf", "")), parse_date(request.args.get("pt", ""))
-    found = None
-    if pf or pt:
-        cond, ca = "", []
-        if pf:
-            cond += " AND p.paid_date >= ?"
-            ca.append(pf.isoformat())
-        if pt:
-            cond += " AND p.paid_date <= ?"
-            ca.append(pt.isoformat())
-        found = con.execute(
-            f"""SELECT p.*, s.name, s.local_id, COALESCE(j.name,'') jamaat FROM payments p
-                JOIN subscribers s ON s.id=p.subscriber_id LEFT JOIN jamaats j ON j.id=s.jamaat_id
-                WHERE 1=1{sc}{cond} ORDER BY p.paid_date, p.id""", sa + ca).fetchall()
-        if request.args.get("format") == "xlsx":
-            return xlsx_response("Payments", ["Date", "Receipt no", "Book no", "ID", "Local ID", "Name", "Jamaat",
-                                 "Amount", "Expiry date"],
-                                 [(dmy(p["paid_date"]), p["receipt_no"], p["book_no"], p["subscriber_id"],
-                                   p["local_id"], p["name"], p["jamaat"], p["amount"], dmy(p["expiry_date"]))
-                                  for p in found],
-                                 f"payments_{pf or 'start'}_to_{pt or 'end'}")
     if request.args.get("format") == "xlsx":
         return xlsx_response(f"FY {fy_label(y)}", ["Date", "Receipt no", "Book no", "ID", "Local ID", "Name",
                              "Jamaat", "Amount", "Expiry date"],
@@ -1408,9 +1451,64 @@ def report_yearly():
     summary = [(yy, v[0], len(v[2]), v[1]) for yy, v in sorted(all_years.items(), reverse=True)]
     return render_template("report_yearly.html", y=y, months=months, by_jamaat=by_jamaat,
                            payments=payments, total=sum(p["amount"] for p in payments),
-                           summary=summary, years=[s[0] for s in summary] or [y],
-                           pf=pf.isoformat() if pf else "", pt=pt.isoformat() if pt else "", found=found,
-                           found_total=sum(p["amount"] for p in found) if found is not None else 0)
+                           summary=summary, years=[s[0] for s in summary] or [y])
+
+
+@app.route("/reports/payments")
+@login_required
+def report_payments():
+    """Payment history: date-to-date search, ordered by latest added or by payment date."""
+    con = db.get_db()
+    pf, pt = parse_date(request.args.get("pf", "")), parse_date(request.args.get("pt", ""))
+    order = request.args.get("order", "added")
+    if order not in ("added", "date"):
+        order = "added"
+    jam = jam_filter_value()
+    where, args = [], []
+    if not is_admin():
+        where.append("s.jamaat_id=?")
+        args.append(g.user["jamaat_id"])
+    elif jam == "none":
+        where.append("s.jamaat_id IS NULL")
+    elif jam:
+        where.append("s.jamaat_id=?")
+        args.append(jam)
+    if pf:
+        where.append("p.paid_date >= ?")
+        args.append(pf.isoformat())
+    if pt:
+        where.append("p.paid_date <= ?")
+        args.append(pt.isoformat())
+    ws = (" WHERE " + " AND ".join(where)) if where else ""
+    ob = "p.id DESC" if order == "added" else "p.paid_date DESC, p.id DESC"
+    base = f"""FROM payments p JOIN subscribers s ON s.id=p.subscriber_id
+               LEFT JOIN jamaats j ON j.id=s.jamaat_id{ws}"""
+    tot = con.execute(f"SELECT COUNT(*), COALESCE(SUM(p.amount),0) {base}", args).fetchone()
+    n, amount = tot[0], tot[1]
+    cols = "p.*, s.name, s.local_id, COALESCE(j.name,'') jamaat"
+    if request.args.get("format") == "xlsx":
+        rows = con.execute(f"SELECT {cols} {base} ORDER BY {ob}", args).fetchall()
+        return xlsx_response("Payment history", ["Payment ID", "Entered on", "Date", "Receipt no", "Book no", "ID", "Local ID",
+                             "Name", "Jamaat", "Amount", "Expiry date"],
+                             [(p["id"], str(p["created_at"] or "")[:16], dmy(p["paid_date"]), p["receipt_no"], p["book_no"],
+                               p["subscriber_id"], p["local_id"], p["name"], p["jamaat"], p["amount"], dmy(p["expiry_date"]))
+                              for p in rows], f"payment_history_{pf or 'start'}_to_{pt or 'end'}")
+    per = request.args.get("per", "")
+    per = int(per) if per in ROWS_CHOICES else int(session.get("per_page", PER_PAGE))
+    if str(per) not in ROWS_CHOICES:
+        per = 50
+    session["per_page"] = per
+    pages = max(1, -(-n // per))
+    try:
+        page = min(max(1, int(request.args.get("page", 1))), pages)
+    except ValueError:
+        page = 1
+    rows = con.execute(f"SELECT {cols} {base} ORDER BY {ob} LIMIT ? OFFSET ?", args + [per, (page - 1) * per]).fetchall()
+    qs = {k: v for k, v in (("pf", pf.isoformat() if pf else ""), ("pt", pt.isoformat() if pt else ""),
+                            ("order", order), ("jamaat", jam if is_admin() else ""), ("per", per)) if v}
+    return render_template("report_payments.html", rows=rows, n=n, amount=amount, page=page, pages=pages, per=per,
+                           rows_choices=ROWS_CHOICES, pf=pf.isoformat() if pf else "", pt=pt.isoformat() if pt else "",
+                           order=order, jam=jam, jamaats=jamaat_list(), qs=qs)
 
 
 # ------------------------------------------------------------------ Excel import (admin only)
