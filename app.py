@@ -987,6 +987,26 @@ def _nav_ids(sid):
     return {"first": first, "last": last, "prev": prev, "next": nxt, "pos": pos, "n": n}
 
 
+@app.route("/privacy")
+def privacy():
+    """Public page (no login): the privacy policy link that Google asks for on the OAuth consent screen."""
+    return """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Privacy policy - The Ahmadi accounts</title>
+<style>body{font:16px/1.6 system-ui,Segoe UI,Arial;max-width:760px;margin:40px auto;padding:0 18px;color:#1b2a22}h1{color:#1f6b45}</style></head><body>
+<h1>Privacy policy</h1>
+<p>This website is the private subscriber-accounts system of the fortnightly magazine <b>The Ahmadi</b>
+(Ahmadiyya Muslim Jama'at, Bangladesh). It is used only by the magazine office and authorised Jama'at officers.</p>
+<h3>What data we keep</h3>
+<p>Subscriber names, addresses, phone numbers, e-mail addresses and subscription payments, used only to deliver the magazine
+and to manage subscriptions.</p>
+<h3>Google permissions</h3>
+<p>The system asks one Google account (the office account) for two permissions: to send e-mail (Gmail "send" only; it cannot read
+mail) and to save backup files in a folder it creates in that account's Google Drive. Nothing else in the account is read, and no
+Google data is shared with anyone or used for advertising.</p>
+<h3>Contact</h3>
+<p>theahmadi1922@gmail.com</p></body></html>"""
+
+
 def _missing_ids(con):
     """IDs between 1 and the biggest subscriber ID that no subscriber record uses."""
     have = [r[0] for r in con.execute("SELECT id FROM subscribers ORDER BY id").fetchall()]
