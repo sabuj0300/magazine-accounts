@@ -1601,7 +1601,7 @@ IMPORT_SPECS = {
             ("Book No", "Optional", "Receipt book number.", "1000"),
             ("Payment Date", "REQUIRED", "Date of payment: an Excel date or DD-MM-YYYY.", "12-10-2026"),
             ("Amount", "REQUIRED", "Taka received (250 = 24 issues).", "250"),
-            ("Valid Until", "Optional", "Subscription valid until (Excel date or DD-MM-YYYY). LEAVE BLANK to fill it automatically from the Amount, counting from the day after the subscriber's current valid date (or from the Payment Date if there is none).", "30-09-2027"),
+            ("Valid Until", "Optional", "Subscription valid until (Excel date or DD-MM-YYYY). LEAVE BLANK to fill it automatically from the Amount, counting from the day after the subscriber's LAST valid date (never from the Payment Date). A subscriber with no earlier payment needs Valid Until typed.", "30-09-2027"),
             ("Note", "Optional", "", "Cash"),
         ],
         "example": [[1301, "15601", "1000", "12-10-2026", 250, "30-09-2027", "Cash"]],
@@ -1934,7 +1934,7 @@ def process_payments(rows, commit=False):
     cur = {}
     for r in con.execute("SELECT subscriber_id, MAX(expiry_date) e FROM payments GROUP BY subscriber_id"):
         cur[r["subscriber_id"]] = parse_date(str(r["e"] or "")[:10])
-    auto = {}
+    auto, how, noprev = {}, {}, set()
 
     def _key(i):
         pd = _parse_any_date(rows[i]["paid_date"])
@@ -1958,10 +1958,14 @@ def process_payments(rows, commit=False):
         if amt <= 0:
             continue
         c = cur.get(sid)
-        start = c + timedelta(days=1) if c else paid
+        if not c:
+            noprev.add(i)                                    # no last valid date to count from
+            continue
+        start = c + timedelta(days=1)                        # always counted from the LAST VALID DATE
         end = expiry_from_amount(start, amt)
         if end:
             auto[i] = end
+            how[i] = start
             cur[sid] = end
     for idx, r in enumerate(rows):
         res = {"row": r["_row"], "id": r["id"], "name": "", "receipt_no": r["receipt_no"], "book_no": r["book_no"],
@@ -1989,10 +1993,13 @@ def process_payments(rows, commit=False):
         auto_note = None
         if not exp and not str(r["expiry_date"]).strip() and idx in auto:
             exp = auto[idx]
-            auto_note = "Valid Until filled automatically: " + exp.strftime("%d-%m-%Y")
+            auto_note = ("Valid Until filled automatically: " + exp.strftime("%d-%m-%Y")
+                         + " (counted from " + how[idx].strftime("%d-%m-%Y") + ", the day after the last valid date)")
         if not exp:
             errs.append("Valid Until is not a date (use DD-MM-YYYY) - or leave it blank to fill it automatically"
-                        if str(r["expiry_date"]).strip() else "Valid Until could not be worked out - check the Amount")
+                        if str(r["expiry_date"]).strip() else
+                        ("This subscriber has no earlier valid date, so Valid Until cannot be counted - please type Valid Until in this row"
+                         if idx in noprev else "Valid Until could not be worked out - check the Amount"))
         else:
             res["expiry_date"] = exp.strftime("%d-%m-%Y")
         try:
