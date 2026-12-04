@@ -1601,13 +1601,14 @@ IMPORT_SPECS = {
             ("Book No", "Optional", "Receipt book number.", "1000"),
             ("Payment Date", "REQUIRED", "Date of payment: an Excel date or DD-MM-YYYY.", "12-10-2026"),
             ("Amount", "REQUIRED", "Taka received (250 = 24 issues).", "250"),
-            ("Valid Until", "REQUIRED", "Subscription valid until (Excel date or DD-MM-YYYY), on or after the payment date.", "30-09-2027"),
+            ("Valid Until", "Optional", "Subscription valid until (Excel date or DD-MM-YYYY). LEAVE BLANK to fill it automatically from the Amount, counting from the day after the subscriber's current valid date (or from the Payment Date if there is none).", "30-09-2027"),
             ("Note", "Optional", "", "Cash"),
         ],
         "example": [[1301, "15601", "1000", "12-10-2026", 250, "30-09-2027", "Cash"]],
         "rules": [
             "The file must contain all the columns of the template (any order). A missing column rejects the whole file.",
-            "ID, Receipt No, Payment Date, Amount and Valid Until are required in every row.",
+            "ID, Receipt No, Payment Date and Amount are required in every row. Valid Until may be blank (it is then calculated: 250 Taka = 24 issues = 1 year).",
+            "A Valid Until that is before the Payment Date is only a warning (the payment covers old dues); the row is still imported.",
             "BLOCKED as double entry: a row whose ID + Receipt No + Book No is already recorded, or that repeats an earlier row of the same file.",
             "You get a warning (not a block) if the same Receipt No + Book No was already used for a different subscriber.",
         ],
@@ -1901,6 +1902,23 @@ def process_subscribers(rows, commit=False, update=False):
     return _summarize(results, spec, new_jamaats=sorted(new_jamaats.values()))
 
 
+def expiry_from_amount(start, amount):
+    """Last valid date when `amount` Taka buys issues counted from `start` (250 Taka = 24 issues = a year)."""
+    issues = int(math.floor(amount * ISSUES_PER_YEAR / FEE_PER_YEAR + 1e-6))
+    if issues <= 0:
+        return None
+    if issues % ISSUES_PER_YEAR == 0:                       # whole years: same day next year(s) minus one
+        return add_months(start, 12 * (issues // ISSUES_PER_YEAR)) - timedelta(days=1)
+    lo, hi = start, start + timedelta(days=366 * (issues // ISSUES_PER_YEAR + 1) + 5)
+    while lo < hi:                                          # biggest end date that needs no more than `issues`
+        mid = lo + timedelta(days=(hi - lo).days // 2 + (hi - lo).days % 2)
+        if issues_between(start, mid) <= issues:
+            lo = mid
+        else:
+            hi = mid - timedelta(days=1)
+    return lo
+
+
 def process_payments(rows, commit=False):
     """Check every payment row (and save the good ones when commit=True)."""
     spec = IMPORT_SPECS["payments"]
@@ -1912,7 +1930,40 @@ def process_payments(rows, commit=False):
         owner.setdefault((r["rc"].lower(), r["bk"].lower()), r["subscriber_id"])
     seen, results, total = set(), [], 0.0
     t = today()
-    for r in rows:
+    # Valid Until left blank -> work it out per subscriber, oldest payment first, from the amount
+    cur = {}
+    for r in con.execute("SELECT subscriber_id, MAX(expiry_date) e FROM payments GROUP BY subscriber_id"):
+        cur[r["subscriber_id"]] = parse_date(str(r["e"] or "")[:10])
+    auto = {}
+
+    def _key(i):
+        pd = _parse_any_date(rows[i]["paid_date"])
+        return (pd or date.max, i)
+    for i in sorted(range(len(rows)), key=_key):
+        r = rows[i]
+        sid, e = _parse_id(r["id"])
+        paid, exp = _parse_any_date(r["paid_date"]), _parse_any_date(r["expiry_date"])
+        if e or sid is None or sid not in names or not paid:
+            continue
+        if exp:
+            if exp > (cur.get(sid) or date.min):
+                cur[sid] = exp
+            continue
+        if str(r["expiry_date"]).strip():
+            continue                                         # something is typed but is not a date: reported below
+        try:
+            amt = float(r["amount"].replace(",", ""))
+        except ValueError:
+            continue
+        if amt <= 0:
+            continue
+        c = cur.get(sid)
+        start = c + timedelta(days=1) if c else paid
+        end = expiry_from_amount(start, amt)
+        if end:
+            auto[i] = end
+            cur[sid] = end
+    for idx, r in enumerate(rows):
         res = {"row": r["_row"], "id": r["id"], "name": "", "receipt_no": r["receipt_no"], "book_no": r["book_no"],
                "paid_date": r["paid_date"], "amount": r["amount"], "expiry_date": r["expiry_date"],
                "status": "ok", "notes": [], "warn": False}
@@ -1935,8 +1986,13 @@ def process_payments(rows, commit=False):
             errs.append("Payment Date is missing or not a date (use DD-MM-YYYY)")
         else:
             res["paid_date"] = paid.strftime("%d-%m-%Y")
+        auto_note = None
+        if not exp and not str(r["expiry_date"]).strip() and idx in auto:
+            exp = auto[idx]
+            auto_note = "Valid Until filled automatically: " + exp.strftime("%d-%m-%Y")
         if not exp:
-            errs.append("Valid Until is missing or not a date (use DD-MM-YYYY)")
+            errs.append("Valid Until is not a date (use DD-MM-YYYY) - or leave it blank to fill it automatically"
+                        if str(r["expiry_date"]).strip() else "Valid Until could not be worked out - check the Amount")
         else:
             res["expiry_date"] = exp.strftime("%d-%m-%Y")
         try:
@@ -1946,8 +2002,6 @@ def process_payments(rows, commit=False):
         except ValueError:
             amount = None
             errs.append("Amount must be a number above 0")
-        if paid and exp and exp < paid:
-            errs.append("Valid Until is before the Payment Date")
         if not errs:
             key = (sid, receipt.lower(), book.lower())
             if key in keys:
@@ -1968,6 +2022,11 @@ def process_payments(rows, commit=False):
         if paid > t:
             res["warn"] = True
             res["notes"].append("Payment Date is in the future")
+        if auto_note:
+            res["notes"].append(auto_note)
+        if exp < paid:
+            res["warn"] = True
+            res["notes"].append("Valid Until is before the Payment Date (the payment covers old dues)")
         total += amount
         if commit:
             con.execute("""INSERT INTO payments(subscriber_id,receipt_no,book_no,paid_date,amount,expiry_date,note)
