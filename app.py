@@ -2674,49 +2674,51 @@ def _renew_amount(r):
     return ""
 
 
+MAIL_TITLE = "The Ahmadi - \u09aa\u09be\u0995\u09cd\u09b7\u09bf\u0995 \u0986\u09b9\u09ae\u09a6\u09c0"
+
+
 def subscriber_mail(con, sid):
     r = con.execute("SELECT * FROM v_subscribers WHERE id=?", (sid,)).fetchone()
-    pays = con.execute("SELECT paid_date, amount, expiry_date FROM payments WHERE subscriber_id=? "
-                       "ORDER BY paid_date DESC, id DESC LIMIT 5", (sid,)).fetchall()
+    last = con.execute("SELECT paid_date, expiry_date FROM payments WHERE subscriber_id=? "
+                       "ORDER BY paid_date DESC, id DESC LIMIT 1", (sid,)).fetchone()
     opts = pay_options(r["expiry"])
-    lines = [f"Assalamu Alaikum {r['name']},", "",
-             "Your subscription status for the fortnightly magazine \"The Ahmadi\":", "",
+    lines = [MAIL_TITLE, "=" * len(MAIL_TITLE), "", f"Assalamu Alaikum {r['name']},", "",
+             "Your subscription status for the fortnightly magazine:", "",
              f"  Subscriber ID : {r['id']}" + (f"   (Local ID {r['local_id']})" if r["local_id"] else ""),
              f"  Jama'at       : {r['jamaat'] or '-'}",
-             f"  Status        : {_status_words(r)}",
-             f"  Total paid    : Tk {r['total_paid']:,.0f} in {r['payment_count']} payment(s)"]
-    if pays:
-        lines += ["", "Recent payments:"]
-        lines += [f"  {dmy(p['paid_date'])}   Tk {p['amount']:,.0f}   valid until {dmy(p['expiry_date'])}" for p in pays]
+             f"  Status        : {_status_words(r)}"]
+    if last:
+        lines += [f"  Last payment  : {dmy(last['paid_date'])}   (valid until {dmy(last['expiry_date'])})"]
+    else:
+        lines += ["  Last payment  : no payment recorded"]
     pay_lines = []
     if r["active"] and r["status"] in ("Expired", "No payment", "Valid"):
         for o in opts:
             if o["key"] in ("B", "D"):
-                pay_lines.append(f"  Tk {o['amount']:,.0f}  →  valid until {dmy(o['until'])}")
+                pay_lines.append(f"  Tk {o['amount']:,.0f}  \u2192  valid until {dmy(o['until'])}")
         if r["status"] in ("Expired", "No payment"):
-            pay_lines.insert(0, f"  Tk {FEE_PER_YEAR}  →  one year ({ISSUES_PER_YEAR} issues)")
+            pay_lines.insert(0, f"  Tk {FEE_PER_YEAR}  \u2192  one year ({ISSUES_PER_YEAR} issues)")
     if pay_lines:
         lines += ["", "To renew, you may pay:" if r["status"] != "Valid" else "To extend your subscription:"] + pay_lines
         lines += ["", "Please pay through your local Jama'at office."]
     lines += ["", "Jazakumullah Khairan.", EMAIL_SIGNOFF]
     text = "\n".join(lines)
     e = escape
-    ph = "".join(f"<tr><td>{e(dmy(p['paid_date']))}</td><td style='text-align:right'>Tk {p['amount']:,.0f}</td>"
-                 f"<td>{e(dmy(p['expiry_date']))}</td></tr>" for p in pays)
     colour = "#14532d" if r["status"] == "Valid" else "#b3261e"
-    html = (f"<div style='font-family:Arial,sans-serif;font-size:15px;color:#222'><p>Assalamu Alaikum <b>{e(r['name'])}</b>,</p>"
-            f"<p>Your subscription status for the fortnightly magazine <b>The Ahmadi</b>:</p>"
+    lastrow = (f"<tr><td>Last payment</td><td>{e(dmy(last['paid_date']))} (valid until {e(dmy(last['expiry_date']))})</td></tr>"
+               if last else "<tr><td>Last payment</td><td>no payment recorded</td></tr>")
+    html = (f"<div style='font-family:Arial,sans-serif;font-size:15px;color:#222'>"
+            f"<h2 style='margin:0 0 4px;color:#14532d'>{e(MAIL_TITLE)}</h2><hr style='border:0;border-top:2px solid #14532d;margin:0 0 12px'>"
+            f"<p>Assalamu Alaikum <b>{e(r['name'])}</b>,</p>"
+            f"<p>Your subscription status for the fortnightly magazine:</p>"
             f"<table cellpadding='5' style='border-collapse:collapse'><tr><td>Subscriber ID</td><td><b>{r['id']}</b>"
             f"{(' (Local ID ' + e(r['local_id']) + ')') if r['local_id'] else ''}</td></tr>"
             f"<tr><td>Jama'at</td><td>{e(r['jamaat'] or '-')}</td></tr>"
-            f"<tr><td>Status</td><td><b style='color:{colour}'>{e(_status_words(r))}</b></td></tr>"
-            f"<tr><td>Total paid</td><td>Tk {r['total_paid']:,.0f} in {r['payment_count']} payment(s)</td></tr></table>"
-            + (f"<p><b>Recent payments</b></p><table cellpadding='4' border='1' style='border-collapse:collapse'>"
-               f"<tr><th>Paid on</th><th>Amount</th><th>Valid until</th></tr>{ph}</table>" if pays else "")
+            f"<tr><td>Status</td><td><b style='color:{colour}'>{e(_status_words(r))}</b></td></tr>{lastrow}</table>"
             + (("<p><b>To renew / extend you may pay</b></p><ul>" + "".join(f"<li>{e(x.strip())}</li>" for x in pay_lines) + "</ul>"
                 "<p>Please pay through your local Jama'at office.</p>") if pay_lines else "")
             + f"<p>Jazakumullah Khairan.<br>{e(EMAIL_SIGNOFF)}</p></div>")
-    return f"The Ahmadi — your subscription status (ID {r['id']})", text, html, r
+    return f"{MAIL_TITLE} \u2014 your subscription status (ID {r['id']})", text, html, r
 
 
 def jamaat_mail(con, jid, only_expired=False):
@@ -2730,9 +2732,9 @@ def jamaat_mail(con, jid, only_expired=False):
         return None
     nvalid = sum(1 for s in subs if s["status"] == "Valid")
     nexp = sum(1 for s in subs if s["status"] == "Expired")
-    head = ["ID", "Local ID", "Name", "Mobile", "Status", "Valid until", "Total paid (Tk)", "To pay to renew (Tk)"]
+    head = ["ID", "Local ID", "Name", "Mobile", "Status", "Valid until", "To pay to renew (Tk)"]
     data = [[s["id"], s["local_id"] or "", s["name"], s["mobile"] or "", s["status"],
-             dmy((s["expiry"] or "")[:10]) if s["expiry"] else "", s["total_paid"], _renew_amount(s)] for s in subs]
+             dmy((s["expiry"] or "")[:10]) if s["expiry"] else "", _renew_amount(s)] for s in subs]
     from openpyxl import Workbook
     from openpyxl.styles import Font
     wb = Workbook()
@@ -2746,19 +2748,21 @@ def jamaat_mail(con, jid, only_expired=False):
     buf = io.BytesIO()
     wb.save(buf)
     kind = "expired subscribers" if only_expired else "subscribers"
-    subject = f"The Ahmadi — {j['name']} Jama'at: {kind} and payment status ({today():%d-%m-%Y})"
-    text = (f"Assalamu Alaikum,\n\nHere is the subscription and payment status of the {kind} of {j['name']} Jama'at "
+    subject = f"{MAIL_TITLE} \u2014 {j['name']} Jama'at: {kind} and payment status ({today():%d-%m-%Y})"
+    text = (f"{MAIL_TITLE}\n\nAssalamu Alaikum,\n\nHere is the subscription and payment status of the {kind} of {j['name']} Jama'at "
             f"({len(subs)} listed: {nvalid} valid, {nexp} expired). The same list is attached as an Excel file.\n\n"
-            + "\n".join(f"{r[0]:>6}  {r[2][:28]:<28} {r[4]:<11} {r[5]:<11} paid {r[6]:,.0f}"
-                        + (f"  renew {r[7]:,.0f}" if r[7] != "" else "") for r in data)
+            + "\n".join(f"{r[0]:>6}  {r[2][:28]:<28} {r[4]:<11} {r[5]:<11}"
+                        + (f"  renew {r[6]:,.0f}" if r[6] != "" else "") for r in data)
             + f"\n\nJazakumullah Khairan.\n{EMAIL_SIGNOFF}")
     e = escape
     body = "".join(
         f"<tr><td>{r[0]}</td><td>{e(r[1])}</td><td>{e(r[2])}</td><td>{e(r[3])}</td>"
         f"<td style='color:{'#14532d' if r[4] == 'Valid' else '#b3261e'}'>{e(r[4])}</td><td>{e(r[5])}</td>"
-        f"<td style='text-align:right'>{r[6]:,.0f}</td><td style='text-align:right'>{(f'{r[7]:,.0f}' if r[7] != '' else '')}</td></tr>"
+        f"<td style='text-align:right'>{(f'{r[6]:,.0f}' if r[6] != '' else '')}</td></tr>"
         for r in data)
-    html = (f"<div style='font-family:Arial,sans-serif;font-size:14px;color:#222'><p>Assalamu Alaikum,</p>"
+    html = (f"<div style='font-family:Arial,sans-serif;font-size:14px;color:#222'>"
+            f"<h2 style='margin:0 0 4px;color:#14532d'>{e(MAIL_TITLE)}</h2><hr style='border:0;border-top:2px solid #14532d;margin:0 0 12px'>"
+            f"<p>Assalamu Alaikum,</p>"
             f"<p>Subscription and payment status of the {e(kind)} of <b>{e(j['name'])}</b> Jama'at — {len(subs)} listed "
             f"({nvalid} valid, {nexp} expired). The same list is attached as Excel.</p>"
             f"<table cellpadding='4' border='1' style='border-collapse:collapse;font-size:13px'><tr>"
