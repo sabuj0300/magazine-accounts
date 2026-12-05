@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}WhatsApp messages{% endblock %}
+{% block body %}
+<h1>WhatsApp messages <span class="mut" style="font-size:15px">— {{ total }} subscribers</span></h1>
+<p class="mut">Click a green button: WhatsApp opens with the status message already written for that subscriber. Press Send in WhatsApp.
+The button turns pale after you click it (remembered on this computer only).</p>
+<form class="filters noprint">
+  {% if is_admin %}<div><label>Jama'at</label><select name="jamaat"><option value="">All</option><option value="none" {{ 'selected' if jam=='none' }}>(No Jama'at)</option>
+    {% for j in jamaats %}<option value="{{ j.id }}" {{ 'selected' if jam==j.id|string }}>{{ j.name }}</option>{% endfor %}</select></div>{% endif %}
+  <div><label>Status</label><select name="status">
+    {% for v, l in (('Expired','Expired'),('No payment','No payment'),('Valid','Valid'),('all','All active')) %}<option value="{{ v }}" {{ 'selected' if status==v }}>{{ l }}</option>{% endfor %}</select></div>
+  <div><label>Search</label><input name="q" value="{{ q }}" placeholder="name, ID or mobile"></div>
+  <button class="btn">Show</button>
+</form>
+<div class="wrap"><table>
+<tr><th>ID</th><th>Name</th><th>Jama'at</th><th>Status</th><th>Valid until</th><th>WhatsApp</th></tr>
+{% for it in items %}{% set r = it.r %}<tr><td>{{ r.id }}</td><td><a href="{{ url_for('subscriber_view', sid=r.id) }}">{{ r.name }}</a></td><td>{{ r.jamaat or '' }}</td>
+<td><span class="tag {{ r.status }}">{{ r.status }}</span></td><td>{{ (r.expiry or '')[:10]|dmy }}</td>
+<td>{% for lab, url in it.links %}<a class="btn sm wa" data-id="{{ r.id }}-{{ loop.index }}" target="_blank" rel="noopener" href="{{ url }}" onclick="waDone(this)">WhatsApp{% if lab %} {{ lab }}{% endif %}</a> {% else %}<span class="mut">no number</span>{% endfor %}</td></tr>
+{% else %}<tr><td colspan="6" class="mut">No subscribers.</td></tr>{% endfor %}
+</table></div>
+<div class="pager bar noprint" style="margin-top:10px">
+  {% if page>1 %}<a class="btn sm sec" href="{{ page_url(1) }}">&laquo; First</a><a class="btn sm sec" href="{{ page_url(page-1) }}">&lsaquo; Previous</a>{% endif %}
+  <b>Page {{ page }} of {{ pages }}</b>
+  {% if page<pages %}<a class="btn sm sec" href="{{ page_url(page+1) }}">Next &rsaquo;</a><a class="btn sm sec" href="{{ page_url(pages) }}">Last &raquo;</a>{% endif %}
+</div>
+<script>
+var WAK='wa_done_'+(new Date()).toISOString().slice(0,10);
+function waDone(a){try{var d=JSON.parse(localStorage.getItem(WAK)||'{}');d[a.dataset.id]=1;localStorage.setItem(WAK,JSON.stringify(d));}catch(e){}a.classList.add('done');a.textContent='Sent? \u2713';}
+try{var d=JSON.parse(localStorage.getItem(WAK)||'{}');document.querySelectorAll('a.wa[data-id]').forEach(function(a){if(d[a.dataset.id]){a.classList.add('done');a.textContent='Sent? \u2713';}});}catch(e){}
+</script>
+{% endblock %}

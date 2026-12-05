@@ -87,6 +87,7 @@ body.nomenu aside.side:hover a span,body.nomenu aside.side:focus-within a span{d
 body.nomenu aside.side:not(:hover):not(:focus-within) a{position:relative}
 @media(max-width:860px){.layout,body.nomenu .layout{grid-template-columns:1fr}aside.side,body.nomenu aside.side{order:-1;position:static;max-height:70vh;width:auto}
  body.nomenu aside.side{display:none}}
+.btn.wa{background:#25d366;border-color:#25d366;color:#fff}.btn.wa:hover{background:#1ebe5a}.btn.wa.done{background:#9bd8b2;border-color:#9bd8b2}
 .printhead{display:none}
 .grid.one{grid-template-columns:repeat(6,minmax(0,1fr))}.grid.one .stat{padding:12px 10px}.grid.one .stat b{font-size:clamp(20px,1.7vw,28px)}.grid.one .stat span{font-size:clamp(11px,.85vw,13px)}
 @media(max-width:1000px){.grid.one{grid-template-columns:repeat(3,minmax(0,1fr))}}
@@ -131,6 +132,7 @@ body.nomenu aside.side:not(:hover):not(:focus-within) a{position:relative}
   <a href="{{ url_for('report_payments') }}" class="{{ 'on' if ep=='report_payments' }}">{{ ico('cash') }}<span>Payment history</span></a>
   {% if user.role in ('admin','viewer','manager','jamaat') %}<a href="{{ url_for('pending_page') }}" class="{{ 'on' if ep in ('pending_page','pending_decide') }}">{{ ico('clock') }}<span>Pending approvals{% if pending_count %} <b class="bdg">{{ pending_count }}</b>{% endif %}</span></a>{% endif %}
   <a href="{{ url_for('feedback_page') }}" class="{{ 'on' if ep in ('feedback_page','feedback_reply') }}">{{ ico('chat') }}<span>Suggestions &amp; problems{% if new_feedback %} <b class="bdg">{{ new_feedback }}</b>{% endif %}</span></a>
+  <a href="{{ url_for('whatsapp_page') }}" class="{{ 'on' if ep=='whatsapp_page' }}">{{ ico('chat') }}<span>WhatsApp messages</span></a>
   {% if is_admin and can_edit %}<h4>Admin</h4>
   <a href="{{ url_for('emails_page') }}" class="{{ 'on' if ep in ('emails_page','emails_send') }}">{{ ico('send') }}<span>Send e-mails</span></a>
   <a href="{{ url_for('import_page', kind='subscribers') }}" class="{{ 'on' if request.view_args and request.view_args.get('kind')=='subscribers' }}">{{ ico('import') }}<span>Import subscribers</span></a>

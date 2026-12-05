@@ -27,6 +27,9 @@ Subscription valid until: <b>{{ s.expiry|dmy or '—' }}</b></div>
   {% if can_edit %}<div style="text-align:center">{% if s.email %}<form method="post" action="{{ url_for('subscriber_email', sid=s.id) }}" style="display:inline" onsubmit="return confirm('E-mail the validity and payment status to {{ s.email }}?')"><button class="btn sec">E-mail status</button></form>
     <div class="mut" style="font-size:12px;margin-top:2px">{% if last_mail %}Last sent: {{ last_mail[:10]|dmy }} {{ last_mail[11:16] }}{% else %}Never sent{% endif %}</div>
     {% else %}<span class="mut" style="font-size:13px">No e-mail address</span>{% endif %}</div>{% endif %}
+  <div style="text-align:center" class="noprint">{% if wa %}{% for lab, url in wa %}<a class="btn wa" target="_blank" rel="noopener" href="{{ url }}" title="Opens WhatsApp with the status message ready; press Send there">WhatsApp{% if lab %} {{ lab }}{% endif %}</a> {% endfor %}
+    <div class="mut" style="font-size:12px;margin-top:2px">Opens WhatsApp - you press Send</div>
+    {% else %}<span class="mut" style="font-size:13px">No WhatsApp number</span>{% endif %}</div>
   {% include "_printbtns.html" %}
 </div>
 <div class="card row noprint" id="pdBox" style="display:none">
