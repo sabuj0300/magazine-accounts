@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import tempfile
+import urllib.parse
 import threading
 import time
 from datetime import date, datetime, timedelta, timezone
@@ -1083,7 +1084,7 @@ def subscriber_view(sid):
     exp = parse_date((s["expiry"] or "")[:10])
     overdue = (today() - exp).days if exp and exp < today() else 0
     nav = _nav_ids(sid)
-    return render_template("subscriber_view.html", s=s, nav=nav, pays=pays, n_pays=len(allp), show_all=show_all,
+    return render_template("subscriber_view.html", s=s, nav=nav, wa=wa_links(con, sid), pays=pays, n_pays=len(allp), show_all=show_all,
                            pending_ids=pending_ids, last_mail=last_mail,
                            due=pay_options(s["expiry"]), overdue=overdue)
 
@@ -2719,6 +2720,84 @@ def subscriber_mail(con, sid):
                 "<p>Please pay through your local Jama'at office.</p>") if pay_lines else "")
             + f"<p>Jazakumullah Khairan.<br>{e(EMAIL_SIGNOFF)}</p></div>")
     return f"{MAIL_TITLE} \u2014 your subscription status (ID {r['id']})", text, html, r
+
+
+def wa_number(raw):
+    """WhatsApp number in international form (digits only), or None.  01711-646373 -> 8801711646373."""
+    raw = (raw or "").strip()
+    if not raw:
+        return None
+    digits = re.sub(r"\D", "", raw)
+    if raw.startswith("+") or raw.startswith("00"):
+        digits = digits[2:] if raw.startswith("00") else digits
+        return digits if 8 <= len(digits) <= 15 else None
+    if len(digits) == 11 and digits.startswith("01"):
+        return "88" + digits
+    if len(digits) == 13 and digits.startswith("8801"):
+        return digits
+    if len(digits) == 10 and digits.startswith("1"):
+        return "880" + digits
+    return None
+
+
+def wa_message(con, sid):
+    """WhatsApp text for one subscriber (same facts as the e-mail, bold heading)."""
+    _, text, _, r = subscriber_mail(con, sid)
+    lines = text.split("\n")
+    body = "\n".join(lines[2:]).lstrip("\n")
+    return f"*{MAIL_TITLE}*\n\n" + body, r
+
+
+def wa_links(con, sid):
+    """[(label, url)] - one WhatsApp link per mobile number the subscriber has."""
+    msg, r = wa_message(con, sid)
+    out = []
+    for i, k in enumerate(("mobile", "mobile2", "mobile3"), 1):
+        n = wa_number(r[k])
+        if n:
+            out.append((f"{r[k]}" if i > 1 or r["mobile2"] or r["mobile3"] else "", f"https://wa.me/{n}?text=" + urllib.parse.quote(msg)))
+    return out
+
+
+@app.route("/whatsapp")
+@login_required
+def whatsapp_page():
+    """List of subscribers with a one-click WhatsApp button each (the message is ready, the officer presses Send)."""
+    con = db.get_db()
+    jam = jam_filter_value()
+    status = request.args.get("status", "Expired")
+    q = request.args.get("q", "").strip()
+    where, args = [], []
+    scope(where, args)
+    if jam == "none":
+        where.append("jamaat_id IS NULL")
+    elif jam and is_admin():
+        where.append("jamaat_id=?")
+        args.append(jam)
+    if status in ("Expired", "Valid", "No payment"):
+        where.append("status=?")
+        args.append(status)
+    where.append("active=1")
+    if q:
+        where.append("(name LIKE ? OR CAST(id AS TEXT)=? OR mobile LIKE ?)")
+        args += [f"%{q}%", q, f"%{q}%"]
+    ws = " WHERE " + " AND ".join(where)
+    total = con.execute(f"SELECT COUNT(*) FROM v_subscribers{ws}", args).fetchone()[0]
+    per = request.args.get("per", "")
+    per = int(per) if per in ROWS_CHOICES else int(session.get("per_page", PER_PAGE))
+    if str(per) not in ROWS_CHOICES:
+        per = 50
+    session["per_page"] = per
+    pages = max(1, -(-total // per))
+    try:
+        page = min(max(1, int(request.args.get("page", 1))), pages)
+    except ValueError:
+        page = 1
+    rows = con.execute(f"SELECT * FROM v_subscribers{ws} ORDER BY jamaat, lower(name), id LIMIT ? OFFSET ?",
+                       args + [per, (page - 1) * per]).fetchall()
+    items = [{"r": r, "links": wa_links(con, r["id"])} for r in rows]
+    return render_template("whatsapp.html", items=items, total=total, page=page, pages=pages, per=per, rows_choices=ROWS_CHOICES,
+                           status=status, q=q, jam=jam, jamaats=jamaat_list())
 
 
 def jamaat_mail(con, jid, only_expired=False):
