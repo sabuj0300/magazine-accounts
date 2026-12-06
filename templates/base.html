@@ -123,7 +123,7 @@ body.nomenu aside.side:not(:hover):not(:focus-within) a{position:relative}
   <a href="{{ url_for('dashboard') }}" class="{{ 'on' if ep=='dashboard' }}">{{ ico('home') }}<span>Dashboard</span></a>
   <a href="{{ url_for('subscribers') }}" class="{{ 'on' if ep=='subscribers' }}">{{ ico('users') }}<span>Subscribers</span></a>
   <a href="{{ url_for('subscriber_first') }}" class="{{ 'on' if ep in ('subscriber_view','subscriber_edit','payment_new','payment_edit') }}">{{ ico('card') }}<span>Individual subscriber</span></a>
-  {% if can_edit %}<a href="{{ url_for('subscriber_new') }}" class="{{ 'on' if ep=='subscriber_new' }}" {% if blank_count %}style="opacity:.55" title="Locked until {{ blank_count }} record(s) without a name are completed"{% endif %}>{{ ico('userplus') }}<span>New subscriber{% if blank_count %} &#128274;{% endif %}</span></a>{% endif %}
+  {% if can_edit %}<a href="{{ url_for('subscriber_new') }}" class="{{ 'on' if ep=='subscriber_new' }}" {% if blank_count %}style="opacity:.55" title="Locked until {{ blank_count }} incomplete record(s) (no name or no Jama'at) are completed"{% endif %}>{{ ico('userplus') }}<span>New subscriber{% if blank_count %} &#128274;{% endif %}</span></a>{% endif %}
   <h4>Reports</h4>
   <a href="{{ url_for('report_jamaat') }}" class="{{ 'on' if ep=='report_jamaat' }}">{{ ico('list') }}<span>Jama'at-wise list</span></a>
   <a href="{{ url_for('report_postal') }}" class="{{ 'on' if ep=='report_postal' }}">{{ ico('mail') }}<span>Postal addresses</span></a>

@@ -15,7 +15,7 @@
   <div><label>E-mail</label><select name="em"><option value="">All</option><option value="yes" {{ 'selected' if em=='yes' }}>Has e-mail ✉</option><option value="no" {{ 'selected' if em=='no' }}>No e-mail</option></select></div>
   {{ sort_select(sort, dir) }}
   <button class="btn">Apply</button> <a class="btn sec" href="{{ url_for('subscribers') }}">Reset</a>
-  {% if can_edit %}<a class="btn" href="{{ url_for('subscriber_new') }}" {% if blank_count %}style="opacity:.55" title="Locked until {{ blank_count }} record(s) without a name are completed"{% endif %}>+ New subscriber{% if blank_count %} &#128274;{% endif %}</a>{% endif %}
+  {% if can_edit %}<a class="btn" href="{{ url_for('subscriber_new') }}" {% if blank_count %}style="opacity:.55" title="Locked until {{ blank_count }} incomplete record(s) (no name or no Jama'at) are completed"{% endif %}>+ New subscriber{% if blank_count %} &#128274;{% endif %}</a>{% endif %}
   {% if is_admin and can_edit %}<a class="btn sec" href="{{ url_for('import_page', kind='subscribers') }}">Import Excel</a>{% endif %}
   {% if user.role=='admin' %}<a class="btn sec" href="{{ url_for('id_gaps') }}">ID gaps</a>{% endif %}
 </form>

@@ -9,7 +9,7 @@
   <div><label>Father's name</label><input name="father_name" value="{{ s.father_name or '' }}" style="width:100%"></div>
   <div><label>Jama'at{{ ' *' if new }}{% if is_admin %} (pick from the list){% endif %}</label>
     {% if is_admin %}
-    <select name="jamaat_name" style="width:100%" {{ 'required' if new }}><option value="">— choose —</option>
+    <select name="jamaat_name" style="width:100%" required><option value="">— choose —</option>
       {% for j in jamaats %}<option value="{{ j.name }}" {{ 'selected' if j.name==s.jamaat }}>{{ j.name }}</option>{% endfor %}</select>
     {% else %}
     <input value="{{ user.jamaat }}" readonly style="width:100%">
@@ -23,7 +23,7 @@
 <p><label>Address{{ ' *' if new }}</label><textarea name="address" rows="3" {{ 'required' if new }}>{{ s.address or '' }}</textarea></p>
 <p><label>Notes</label><textarea name="notes" rows="2">{{ s.notes or '' }}</textarea></p>
 <p><label style="display:inline"><input type="checkbox" name="by_hand" {{ 'checked' if s.by_hand }}> Delivered by hand (not by post)</label>
-&nbsp;&nbsp;<label style="display:inline"><input type="checkbox" name="active" {{ 'checked' if s.active or (not new and not s.name) }}> Active</label></p>
+&nbsp;&nbsp;<label style="display:inline"><input type="checkbox" name="active" {{ 'checked' if s.active or (not new and (not s.name or not s.jamaat_id)) }}> Active</label></p>
 <script>
 function tidy(v){v=v.replace(/\.(?=[^\s.])/g,'. ').replace(/\s+/g,' ').trim();
   return v.replace(/[A-Za-z]+/g,function(w){return w.charAt(0).toUpperCase()+w.slice(1).toLowerCase();});}

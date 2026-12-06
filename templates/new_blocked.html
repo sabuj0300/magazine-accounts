@@ -3,13 +3,19 @@
 {% block body %}
 <h1>New subscriber is not available yet</h1>
 <div class="flash warning" style="display:block">
-  <b>{{ n }} subscriber record{{ 's' if n>1 }} still ha{{ 've' if n>1 else 's' }} no name.</b>
-  Please complete {{ 'all of them' if n>1 else 'it' }} first (give the real name and details and tick <b>Active</b>).
-  New subscribers can be added again as soon as no record without a name is left.
+  <b>{{ n }} subscriber record{{ 's' if n>1 }} {{ 'are' if n>1 else 'is' }} incomplete</b> (no name, or no Jama'at).
+  Please complete {{ 'all of them' if n>1 else 'it' }} first: give the real name, choose the Jama'at and tick <b>Active</b>.
+  New subscribers can be added again as soon as no incomplete record is left.
 </div>
 <div class="card">
-  <b>Records to complete (click an ID to open its edit page):</b>
-  <p style="line-height:2.1">{% for i in ids %}<a class="btn sm sec" href="{{ url_for('subscriber_edit', sid=i) }}">#{{ i }}</a> {% endfor %}
-  {% if n>ids|length %}<span class="mut">… and {{ n - ids|length }} more</span>{% endif %}</p>
+  <b>Records to complete{% if is_admin %} (click an ID to open its edit page){% endif %}:</b>
+  <div class="wrap"><table>
+  <tr><th>ID</th><th>Missing</th>{% if is_admin %}<th></th>{% endif %}</tr>
+  {% for i, has_name, has_jam in ids %}<tr><td>#{{ i }}</td>
+    <td>{% if not has_name %}Name{% endif %}{% if not has_name and not has_jam %} and {% endif %}{% if not has_jam %}Jama'at{% endif %}</td>
+    {% if is_admin %}<td><a class="btn sm sec" href="{{ url_for('subscriber_edit', sid=i) }}">Complete</a></td>{% endif %}</tr>{% endfor %}
+  </table></div>
+  {% if n>ids|length %}<p class="mut">… and {{ n - ids|length }} more</p>{% endif %}
+  {% if not is_admin %}<p class="mut">These records have no Jama'at yet, so only the office can complete them. Please ask the office.</p>{% endif %}
 </div>
 {% endblock %}
