@@ -7,11 +7,11 @@
 
 {% if quotes %}
 <div class="card">
-  <b>Quick amounts</b> <span class="mut">(click one to fill the amount and the valid-until date; counted from the day after the current valid date)</span>
+  <b>Quick amounts</b> <span class="mut">{% if first %}(click one to fill the amount; first payment: the valid-until date is counted from the payment date){% else %}(click one to fill the amount and the valid-until date; counted from the day after the current valid date){% endif %}</span>
   <div class="quotes">
     {% for q in quotes %}
     <button type="button" class="btn sec quote" data-amount="{{ q.amount }}" data-until="{{ q.until }}" title="{{ q.from_dmy }} → {{ q.until_dmy }}">
-      {{ q.label }}<br><b>৳{{ q.amount }}</b> · {{ q.issues }} issues · valid until <b>{{ q.until_dmy }}</b></button>
+      {{ q.label }}<br><b>৳{{ q.amount }}</b> · {{ q.issues }} issues{% if q.until_dmy %} · valid until <b>{{ q.until_dmy }}</b>{% endif %}</button>
     {% endfor %}
   </div>
 </div>
@@ -25,7 +25,7 @@
   <div><label>Receipt no *</label><input name="receipt_no" value="{{ p.receipt_no or '' }}" {{ 'required' if not (edit and not p.receipt_no) }}></div>
   <div><label>Book no *</label><input name="book_no" value="{{ p.book_no or '' }}" {{ 'required' if not (edit and not p.book_no) }}></div>
   <div><label>Subscription valid until *</label><input type="date" name="expiry_date" id="exp" value="{{ p.expiry_date or '' }}" required>
-    <div class="mut" style="font-size:12px" id="hint">Filled automatically with the last date of the running financial year (30 June); changing the amount re-calculates it. You can change it.</div></div>
+    <div class="mut" style="font-size:12px" id="hint">{% if first %}First payment: counted from the payment date. Changing the payment date or the amount re-calculates it. You can change it.{% else %}Filled automatically with the last date of the running financial year (30 June); changing the amount re-calculates it. You can change it.{% endif %}</div></div>
   <div class="wide"><label>Note</label><input name="note" value="{{ p.note or '' }}" style="width:100%"></div>
 </div>
 <div style="height:14px"></div>
@@ -59,11 +59,29 @@ function calc(){
   exp.value=iso(base);
   hint.textContent=(Math.round(issues*10)/10)+' issues from '+(cur && new Date(cur+'T00:00:00')>=new Date(paid.value+'T00:00:00') ? 'the old expiry date' : 'the payment date')+'; you can change it.';
 }
+const FIRST={{ 'true' if first else 'false' }};
+let seq=0;
+function calcFirst(){                         // first payment ever: valid-until counted from the payment date
+  const a=parseFloat(String(amt.value).replace(/,/g,'')), p=paid.value;
+  if(!a||!p) return;
+  const my=++seq;
+  fetch('{{ url_for("payment_quote") }}?paid='+encodeURIComponent(p)+'&amount='+encodeURIComponent(a))
+    .then(r=>r.json()).then(j=>{ if(my!==seq||!j.until) return; exp.value=j.until;
+      hint.textContent='First payment: '+j.issues+' issues counted from the payment date; you can change it.'; }).catch(()=>{});
+}
 document.querySelectorAll('.quote').forEach(b=>b.addEventListener('click',()=>{
   amt.value=b.dataset.amount;
+  if(FIRST){ touched=false; calcFirst(); return; }
   exp.value=b.dataset.until; touched=true; hint.textContent='Date taken from the quick amount you clicked.';
 }));
-amt.addEventListener('input',()=>{ if(!editing) touched=false; calc(); });   // changing the amount re-calculates the date
-paid.addEventListener('input',calc); calc();
+if(FIRST){
+  amt.addEventListener('input',()=>{ touched=false; calcFirst(); });
+  paid.addEventListener('input',()=>{ touched=false; calcFirst(); });
+  paid.addEventListener('change',()=>{ touched=false; calcFirst(); });
+  if(!exp.value) calcFirst();
+}else{
+  amt.addEventListener('input',()=>{ if(!editing) touched=false; calc(); });   // changing the amount re-calculates the date
+  paid.addEventListener('input',calc); calc();
+}
 </script>
 {% endblock %}

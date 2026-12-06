@@ -123,7 +123,7 @@ body.nomenu aside.side:not(:hover):not(:focus-within) a{position:relative}
   <a href="{{ url_for('dashboard') }}" class="{{ 'on' if ep=='dashboard' }}">{{ ico('home') }}<span>Dashboard</span></a>
   <a href="{{ url_for('subscribers') }}" class="{{ 'on' if ep=='subscribers' }}">{{ ico('users') }}<span>Subscribers</span></a>
   <a href="{{ url_for('subscriber_first') }}" class="{{ 'on' if ep in ('subscriber_view','subscriber_edit','payment_new','payment_edit') }}">{{ ico('card') }}<span>Individual subscriber</span></a>
-  {% if can_edit %}<a href="{{ url_for('subscriber_new') }}" class="{{ 'on' if ep=='subscriber_new' }}">{{ ico('userplus') }}<span>New subscriber</span></a>{% endif %}
+  {% if can_edit %}<a href="{{ url_for('subscriber_new') }}" class="{{ 'on' if ep=='subscriber_new' }}" {% if blank_count %}style="opacity:.55" title="Locked until {{ blank_count }} record(s) without a name are completed"{% endif %}>{{ ico('userplus') }}<span>New subscriber{% if blank_count %} &#128274;{% endif %}</span></a>{% endif %}
   <h4>Reports</h4>
   <a href="{{ url_for('report_jamaat') }}" class="{{ 'on' if ep=='report_jamaat' }}">{{ ico('list') }}<span>Jama'at-wise list</span></a>
   <a href="{{ url_for('report_postal') }}" class="{{ 'on' if ep=='report_postal' }}">{{ ico('mail') }}<span>Postal addresses</span></a>
@@ -186,6 +186,49 @@ function printAs(o){var s=document.getElementById('pgsz');if(!s){s=document.crea
   var um=document.getElementById("userMenu");
   document.addEventListener("click",function(e){ if(um && um.open && !um.contains(e.target)) um.open=false; });
   document.addEventListener("keydown",function(e){ if(e.key==="Escape" && um) um.open=false; });
+})();
+</script>
+<style>.dmy{position:relative;display:inline-flex;align-items:center;gap:4px;max-width:100%}.dmy>input[type=text]{width:130px}.dmy .cal{border:1px solid var(--line,#cfd8d2);background:#fff;border-radius:6px;padding:5px 7px;cursor:pointer;line-height:1}.dmy>input[type=date]{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none;left:0;bottom:0}</style>
+<script>
+/* Every date box shows and accepts dd-mm-yyyy, whatever the PC's regional format is.  The real <input type=date> stays in the
+   page (hidden) and keeps the yyyy-mm-dd value, so the forms and the server work as before. */
+(function(){
+  function pad(n){return String(n).padStart(2,'0');}
+  function toDmy(v){var m=/^(\d{4})-(\d\d)-(\d\d)$/.exec(v||'');return m?m[3]+'-'+m[2]+'-'+m[1]:'';}
+  function toIso(s){var m=/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})$/.exec((s||'').trim());if(!m)return null;
+    var d=+m[1],mo=+m[2],y=+m[3],dt=new Date(y,mo-1,d);
+    if(dt.getFullYear()!==y||dt.getMonth()!==mo-1||dt.getDate()!==d)return null;return y+'-'+pad(mo)+'-'+pad(d);}
+  var desc=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');
+  function ev(el,n){var e=document.createEvent('Event');e.initEvent(n,true,true);el.dispatchEvent(e);}
+  function setup(o){
+    if(o.dataset.dmy)return; o.dataset.dmy='1';
+    var wrap=document.createElement('span');wrap.className='dmy';
+    var t=document.createElement('input');t.type='text';t.inputMode='numeric';t.placeholder='dd-mm-yyyy';t.maxLength=10;
+    t.autocomplete='off';t.setAttribute('aria-label',o.name||'date');
+    var b=document.createElement('button');b.type='button';b.className='cal';b.title='Pick a date';b.innerHTML='&#128197;';
+    o.parentNode.insertBefore(wrap,o);wrap.appendChild(t);wrap.appendChild(b);wrap.appendChild(o);
+    t.required=o.required;o.required=false;o.tabIndex=-1;
+    var busy=false;
+    function sync(){if(busy)return;t.value=toDmy(desc.get.call(o));t.setCustomValidity('');}
+    Object.defineProperty(o,'value',{get:function(){return desc.get.call(this);},set:function(v){desc.set.call(this,v);sync();},configurable:true});
+    sync();
+    o.addEventListener('change',sync);
+    t.addEventListener('input',function(){
+      var v=t.value.replace(/[^0-9]/g,'');
+      if(t.value.length>=(t._len||0)){                      // typing forward: add the dashes by itself
+        if(v.length>4)v=v.slice(0,2)+'-'+v.slice(2,4)+'-'+v.slice(4,8);else if(v.length>2)v=v.slice(0,2)+'-'+v.slice(2);
+        t.value=v;
+      }
+      t._len=t.value.length;
+      var iso=toIso(t.value);busy=true;
+      desc.set.call(o,iso||'');ev(o,'input');ev(o,'change');busy=false;
+      t.setCustomValidity(t.value&&!iso?'Please type the date as dd-mm-yyyy':'');
+    });
+    t.addEventListener('blur',function(){if(!t.value||toIso(t.value))sync();});
+    b.addEventListener('click',function(){try{if(o.showPicker){o.showPicker();return;}}catch(e){}o.focus();o.click();});
+  }
+  function run(){document.querySelectorAll('input[type=date]').forEach(setup);}
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',run);else run();
 })();
 </script>
 </body>

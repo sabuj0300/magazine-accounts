@@ -23,7 +23,7 @@
 <p><label>Address{{ ' *' if new }}</label><textarea name="address" rows="3" {{ 'required' if new }}>{{ s.address or '' }}</textarea></p>
 <p><label>Notes</label><textarea name="notes" rows="2">{{ s.notes or '' }}</textarea></p>
 <p><label style="display:inline"><input type="checkbox" name="by_hand" {{ 'checked' if s.by_hand }}> Delivered by hand (not by post)</label>
-&nbsp;&nbsp;<label style="display:inline"><input type="checkbox" name="active" {{ 'checked' if s.active }}> Active</label></p>
+&nbsp;&nbsp;<label style="display:inline"><input type="checkbox" name="active" {{ 'checked' if s.active or (not new and not s.name) }}> Active</label></p>
 <script>
 function tidy(v){v=v.replace(/\.(?=[^\s.])/g,'. ').replace(/\s+/g,' ').trim();
   return v.replace(/[A-Za-z]+/g,function(w){return w.charAt(0).toUpperCase()+w.slice(1).toLowerCase();});}
