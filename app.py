@@ -383,7 +383,7 @@ def _new_feedback():
 def _blank_count():
     try:
         if g.get("user") and not is_superadmin() and not is_viewer():
-            return db.get_db().execute("SELECT COUNT(*) FROM subscribers WHERE name IS NULL OR TRIM(name)=''").fetchone()[0]
+            return db.get_db().execute(f"SELECT COUNT(*) FROM subscribers WHERE {INCOMPLETE_SQL}").fetchone()[0]
     except Exception:
         pass
     return 0
@@ -901,9 +901,16 @@ def local_id_conflict(jamaat_id, local_id, exclude=None):
         (jamaat_id, local_id, exclude)).fetchone()
 
 
+INCOMPLETE_SQL = ("(name IS NULL OR TRIM(name)='' OR LOWER(TRIM(name)) IN ('(no name)','no name') "
+                  "OR jamaat_id IS NULL)")
+
+
 def blank_name_ids(con=None):
+    """Records that must be completed before anybody (except the Super admin) can add a new subscriber:
+    no name, or no Jama'at.  Returns [(id, has_name, has_jamaat)]."""
     con = con or db.get_db()
-    return [r[0] for r in con.execute("SELECT id FROM subscribers WHERE name IS NULL OR TRIM(name)='' ORDER BY id").fetchall()]
+    return [(r["id"], (r["name"] or "").strip().lower() not in ("", "(no name)", "no name"), r["jamaat_id"] is not None)
+            for r in con.execute(f"SELECT id, name, jamaat_id FROM subscribers WHERE {INCOMPLETE_SQL} ORDER BY id").fetchall()]
 
 
 @app.route("/subscribers/new", methods=["GET", "POST"])
@@ -967,6 +974,8 @@ def subscriber_edit(sid):
             pass
         elif not d["name"]:
             err = "Name is required."
+        elif is_admin() and not d["jamaat_id"]:
+            err = "Please choose the Jama'at from the list."
         else:
             c = local_id_conflict(d["jamaat_id"], d["local_id"], exclude=sid)
             mob_err = clean_mobiles(d, old=s)
@@ -1200,8 +1209,8 @@ def payment_new(sid):
                       "approved. See the menu: Pending approvals.", "success")
                 return redirect(url_for("subscriber_view", sid=sid))
             _write_payment(sid, None, vals)
-            flash("Payment recorded.", "success")
-            return redirect(url_for("subscriber_view", sid=sid))
+            flash(f"Payment recorded for #{sid} {s['name']}.", "success")
+            return redirect(url_for("subscribers"))
     cur = _current_expiry(sid)
     first = cur is None                       # no payment yet: the first payment counts from the payment date
     if first:
@@ -1271,7 +1280,7 @@ def payment_edit(pid):
                 return redirect(url_for("subscriber_view", sid=sid))
         elif _save_payment(sid, pid, allow_dup=request.form.get("dup_action") == "allow"):
             flash("Payment updated.", "success")
-            return redirect(url_for("subscriber_view", sid=sid))
+            return redirect(url_for("subscribers"))
     s = con.execute("SELECT * FROM v_subscribers WHERE id=?", (sid,)).fetchone()
     return render_template("payment_form.html", s=s, p=request.form or p, quotes=[], first=False,
                            current_expiry=_current_expiry(sid, pid), edit=True, pid=pid, request_mode=manager,
