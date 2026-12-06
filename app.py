@@ -13,7 +13,7 @@ from datetime import date, datetime, timedelta, timezone
 from functools import wraps
 
 import click
-from flask import (Flask, Response, abort, flash, g, redirect, render_template,
+from flask import (Flask, Response, abort, flash, g, jsonify, redirect, render_template,
                    request, session, url_for)
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -380,12 +380,21 @@ def _new_feedback():
     return 0
 
 
+def _blank_count():
+    try:
+        if g.get("user") and not is_superadmin() and not is_viewer():
+            return db.get_db().execute("SELECT COUNT(*) FROM subscribers WHERE name IS NULL OR TRIM(name)=''").fetchone()[0]
+    except Exception:
+        pass
+    return 0
+
+
 @app.context_processor
 def inject():
     return dict(fy_label=fy_label, FEE=FEE_PER_YEAR, today=today().isoformat(),
                 current_fy=fy_of(today()), user=g.get("user"), is_admin=is_admin(), is_superadmin=is_superadmin(),
                 can_pay=can_pay(), can_edit=not is_viewer(), sort_url=sort_url, sort_mark=sort_mark, page_url=page_url,
-                sort_labels=SORT_LABELS, app_version=APP_VERSION, new_feedback=_new_feedback(), pending_count=_pending_count())
+                sort_labels=SORT_LABELS, app_version=APP_VERSION, new_feedback=_new_feedback(), pending_count=_pending_count(), blank_count=_blank_count())
 
 
 # ------------------------------------------------------------------ misc helpers
@@ -892,9 +901,18 @@ def local_id_conflict(jamaat_id, local_id, exclude=None):
         (jamaat_id, local_id, exclude)).fetchone()
 
 
+def blank_name_ids(con=None):
+    con = con or db.get_db()
+    return [r[0] for r in con.execute("SELECT id FROM subscribers WHERE name IS NULL OR TRIM(name)='' ORDER BY id").fetchall()]
+
+
 @app.route("/subscribers/new", methods=["GET", "POST"])
 @login_required
 def subscriber_new():
+    if not is_superadmin():                    # no new subscribers while blank-name records are waiting to be completed
+        blanks = blank_name_ids()
+        if blanks:
+            return render_template("new_blocked.html", ids=blanks[:300], n=len(blanks))
     if request.method == "POST":
         d = _sub_form_data()
         err = d.pop("jam_error", None)
@@ -1185,13 +1203,36 @@ def payment_new(sid):
             flash("Payment recorded.", "success")
             return redirect(url_for("subscriber_view", sid=sid))
     cur = _current_expiry(sid)
-    quotes = [{"key": o["key"], "label": o["label"], "amount": o["amount"], "issues": o["issues"],
-               "from_dmy": o["from"].strftime("%d-%m-%Y"), "until": o["until"].isoformat(),
-               "until_dmy": o["until"].strftime("%d-%m-%Y")} for o in pay_options(cur, restart=True)]
-    dq = renewal_quote(cur, 0)                # default: pay up to the 30 June of the running financial year
-    default = {"paid_date": today().isoformat(), "amount": dq["amount"], "expiry_date": dq["until"].isoformat()}
-    return render_template("payment_form.html", s=s, p=request.form or default,
+    first = cur is None                       # no payment yet: the first payment counts from the payment date
+    if first:
+        quotes = [{"key": f"Y{n}", "label": f"{n} year" + ("s" if n > 1 else ""), "amount": FEE_PER_YEAR * n,
+                   "issues": ISSUES_PER_YEAR * n, "from_dmy": "", "until": "", "until_dmy": ""} for n in (1, 2, 3)]
+        default = {"paid_date": today().isoformat(), "amount": FEE_PER_YEAR,
+                   "expiry_date": expiry_from_amount(today(), FEE_PER_YEAR).isoformat()}
+    else:
+        quotes = [{"key": o["key"], "label": o["label"], "amount": o["amount"], "issues": o["issues"],
+                   "from_dmy": o["from"].strftime("%d-%m-%Y"), "until": o["until"].isoformat(),
+                   "until_dmy": o["until"].strftime("%d-%m-%Y")} for o in pay_options(cur, restart=True)]
+        dq = renewal_quote(cur, 0)            # default: pay up to the 30 June of the running financial year
+        default = {"paid_date": today().isoformat(), "amount": dq["amount"], "expiry_date": dq["until"].isoformat()}
+    return render_template("payment_form.html", s=s, p=request.form or default, first=first,
                            current_expiry=cur, edit=False, quotes=quotes, dup=g.get("dup_receipt"))
+
+
+@app.route("/payments/quote")
+@login_required
+def payment_quote():
+    """Valid-until date for a FIRST payment: counted from the payment date (used by the payment form)."""
+    if not can_pay():
+        abort(403)
+    paid = parse_date(request.args.get("paid", ""))
+    try:
+        amt = float(request.args.get("amount", "").replace(",", ""))
+    except ValueError:
+        amt = 0
+    end = expiry_from_amount(paid, amt) if paid and amt > 0 else None
+    return jsonify(until=end.isoformat() if end else "",
+                   issues=int(amt * ISSUES_PER_YEAR / FEE_PER_YEAR + 1e-6) if amt > 0 else 0)
 
 
 def _pending_for(pid):
@@ -1232,7 +1273,7 @@ def payment_edit(pid):
             flash("Payment updated.", "success")
             return redirect(url_for("subscriber_view", sid=sid))
     s = con.execute("SELECT * FROM v_subscribers WHERE id=?", (sid,)).fetchone()
-    return render_template("payment_form.html", s=s, p=request.form or p, quotes=[],
+    return render_template("payment_form.html", s=s, p=request.form or p, quotes=[], first=False,
                            current_expiry=_current_expiry(sid, pid), edit=True, pid=pid, request_mode=manager,
                            dup=g.get("dup_receipt"))
 
